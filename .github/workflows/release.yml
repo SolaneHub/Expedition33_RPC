@@ -37,15 +37,8 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Verify Code Quality & Tests (Ruff, Pyright, Pytest, Prettier)
-        env:
-          PYSTRAY_BACKEND: dummy
-        run: |
-          uv run ruff check
-          uv run ruff format --check
-          uv run pyright
-          uv run pytest
-          npx prettier --check src/expedition33_rpc/assets/game_data.json
+      - name: Run Verification Matrix (Release Tier)
+        run: uv run python tools/run_matrix.py --tier release
 
       - name: Build Standalone Executable
         run: uv run python build_exe.py

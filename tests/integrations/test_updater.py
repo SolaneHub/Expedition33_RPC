@@ -734,7 +734,7 @@ def test_zero_cost_di_http_opener_and_browser_opener() -> None:
     assert updater_bad_browser.open_release_page() is False
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_in_flight_cancel_with_success_response_never_invokes_callback_or_mutates_state(
     tmp_path: Path,
 ) -> None:
@@ -789,7 +789,7 @@ def test_in_flight_cancel_with_success_response_never_invokes_callback_or_mutate
         chaos.assert_no_orphaned_threads()
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "error",
     [
@@ -978,7 +978,7 @@ def test_validate_release_url_rejects_multi_encoded_traversal_and_control_chars(
     assert any(record.levelno == logging.WARNING for record in caplog.records)
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_probe_2b_delayed_gen1_cancel_and_gen2_never_strands_worker(tmp_path: Path) -> None:
     """Challenge 2 (Probe 2B): Gen 2 starting must not clear Gen 1's per-generation cancel event."""
     real_event_cls = threading.Event
@@ -1050,7 +1050,7 @@ def test_probe_2b_delayed_gen1_cancel_and_gen2_never_strands_worker(tmp_path: Pa
         chaos.assert_no_orphaned_threads()
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_probe_2c_cancelled_gen1_cannot_adopt_gen2_generation(tmp_path: Path) -> None:
     """Challenge 1 (Probe 2C): Cancelled Gen 1 between _worker and _check_for_updates never clobbers Gen 2."""
     gen1_entering = threading.Event()
@@ -1125,7 +1125,7 @@ def test_probe_2c_cancelled_gen1_cannot_adopt_gen2_generation(tmp_path: Path) ->
         chaos.assert_no_orphaned_threads()
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_probe_2c_in_flight_http_gen1_cannot_clobber_gen2(tmp_path: Path) -> None:
     """Challenge 1: Cancelled Gen 1 already inside HTTP never overwrites Gen 2's state."""
     gen1_http_entered = threading.Event()
@@ -1170,7 +1170,7 @@ def test_probe_2c_in_flight_http_gen1_cannot_clobber_gen2(tmp_path: Path) -> Non
         chaos.assert_no_orphaned_threads()
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_probe_2g_join_waits_for_earlier_slow_http_worker_after_gen2_finishes(
     tmp_path: Path,
 ) -> None:
@@ -1229,7 +1229,7 @@ def test_probe_2g_join_waits_for_earlier_slow_http_worker_after_gen2_finishes(
         chaos.assert_no_orphaned_threads()
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_join_enforces_cumulative_timeout_across_multiple_active_workers() -> None:
     """Challenge 3: join(timeout) uses a cumulative monotonic deadline across all active threads."""
     entered = 0

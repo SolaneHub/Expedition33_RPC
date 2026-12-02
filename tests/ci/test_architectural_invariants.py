@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.ci
 
 SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "expedition33_rpc"
 
@@ -227,18 +227,20 @@ def test_no_low_level_os_module_leakage_outside_platform() -> None:
 
 
 def test_bridge_state_provider_no_sleep_in_hot_loop() -> None:
-    """Verifies that BridgeStateProvider in detection/detector.py does not invoke time.sleep()."""
-    detector_file = SRC_DIR / "detection" / "detector.py"
-    assert detector_file.exists()
-    content = detector_file.read_text(encoding="utf-8")
-    tree = ast.parse(content, filename=str(detector_file))
+    """Verifies that BridgeStateProvider in detection/bridge_provider.py does not invoke time.sleep()."""
+    bridge_file = SRC_DIR / "detection" / "bridge_provider.py"
+    assert bridge_file.exists()
+    content = bridge_file.read_text(encoding="utf-8")
+    tree = ast.parse(content, filename=str(bridge_file))
 
     bridge_provider_classes: list[ast.ClassDef] = [
         node
         for node in ast.walk(tree)
         if isinstance(node, ast.ClassDef) and node.name == "BridgeStateProvider"
     ]
-    assert bridge_provider_classes, "BridgeStateProvider class definition not found in detector.py"
+    assert bridge_provider_classes, (
+        "BridgeStateProvider class definition not found in bridge_provider.py"
+    )
 
     for cls_node in bridge_provider_classes:
         for node in ast.walk(cls_node):
@@ -426,14 +428,12 @@ def test_clock_decoupling_bridge_and_rpc_manager() -> None:
                                 f"Direct call to time.time() in DiscordRPCManager.connect() at line {sub.lineno}"
                             )
 
-    # 2. Check BridgeStateProvider in detection/detector.py
-    detector_file = SRC_DIR / "detection" / "detector.py"
-    assert detector_file.exists()
-    detector_tree = ast.parse(
-        detector_file.read_text(encoding="utf-8"), filename=str(detector_file)
-    )
+    # 2. Check BridgeStateProvider in detection/bridge_provider.py
+    bridge_file = SRC_DIR / "detection" / "bridge_provider.py"
+    assert bridge_file.exists()
+    bridge_tree = ast.parse(bridge_file.read_text(encoding="utf-8"), filename=str(bridge_file))
 
-    for node in ast.walk(detector_tree):
+    for node in ast.walk(bridge_tree):
         if isinstance(node, ast.ClassDef) and node.name == "BridgeStateProvider":
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -715,8 +715,10 @@ MODULE_TIERS: dict[str, int] = {
     # Tier 2: Normalization, steam resolver
     "detection.normalization": 2,
     "detection.steam_resolver": 2,
+    "detection.language_reader": 2,
     # Tier 3: Presence, detector, save_reader
     "core.presence": 3,
+    "detection.bridge_provider": 3,
     "detection.detector": 3,
     "detection.save_reader": 3,
     # Tier 4: Presentation, discord_rpc, bridge_installer

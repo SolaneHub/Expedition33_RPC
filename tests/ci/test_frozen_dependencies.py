@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.ci
 
 EXPECTED_PROJECT_DEPENDENCIES = [
     "pystray>=0.19.5",

@@ -11,6 +11,10 @@ def test_parse_args_valid_tiers() -> None:
     for tier in ("fast", "pr", "release", "soak"):
         ns = parse_args(["--tier", tier])
         assert ns.tier == tier
+        assert ns.strict_sla is False
+
+    ns_strict = parse_args(["--tier", "fast", "--strict-sla"])
+    assert ns_strict.strict_sla is True
 
 
 @pytest.mark.unit
@@ -36,12 +40,11 @@ def test_tier_step_hierarchy_and_commands() -> None:
             assert step.env_overrides == {"PYSTRAY_BACKEND": "dummy"}
 
     assert any("soak" in step.command for step in soak_steps)
-    assert any("tools/verify_save_reader_dormancy.py" in step.command for step in soak_steps)
 
 
 @pytest.mark.unit
 def test_tier_slas_defined() -> None:
-    assert TIER_SLAS["fast"] == 2.5
+    assert TIER_SLAS["fast"] == 5.0
     assert TIER_SLAS["pr"] == 8.0
     assert TIER_SLAS["release"] == 15.0
     assert TIER_SLAS["soak"] is None

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.unit
+pytestmark = pytest.mark.ci
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_ASSETS_DIR = PROJECT_ROOT / "src" / "expedition33_rpc" / "assets"
