@@ -40,11 +40,13 @@ src/expedition33_rpc/
 │   └── startup.py            # Windows autostart (HKCU Run key) manager
 │
 ├── detection/                # Game telemetry ingestion, detection & normalization
-│   ├── detector.py           # GameDetector, BridgeStateProvider & immutable GameState
+│   ├── bridge_provider.py    # BridgeStateProvider for non-blocking UE4SS JSON telemetry ingestion
+│   ├── detector.py           # GameDetector & immutable GameState derivation
 │   ├── game_data.py          # SSOT catalog accessors, regexes & Endless Tower matchers
+│   ├── language_reader.py    # Game language detection from UE5 config / OS locale
 │   ├── normalization.py      # Pure normalization routines for levels, checkpoints, and bosses
 │   ├── save_reader.py        # Checkpoint resolver & fallback parser for binary UE5 .sav files via mmap
-│   ├── steam_resolver.py     # SteamCompatResolver SSOT for Windows, Linux & Steam Deck Proton prefixes
+│   ├── steam_resolver.py     # SteamCompatResolver SSOT (Windows runtime; Linux/macOS dev & CI)
 │   └── timer_tracker.py      # ZoneTimerTracker state machine for persistent Discord timestamps
 │
 ├── integrations/             # External boundaries and daemon installers
@@ -80,8 +82,8 @@ The internal module hierarchy strictly conforms to a 6-tier Directed Acyclic Gra
 | :---: | :--- | :--- | :--- |
 | **Tier 0** | **Primitives & Platform Leaves** | `_version.py`, `core/platform.py`, `core/resources.py`, `core/settings.py`, `detection/timer_tracker.py` | Standalone primitives, OS abstraction, JSON configuration, version metadata, and zero-dependency duration tracking. Zero internal dependencies. |
 | **Tier 1** | **Static Data & Configuration** | `detection/game_data.py`, `core/startup.py`, `integrations/updater.py` | Localization catalogs, static entity dictionaries, Windows Run registry management, and GitHub update client. |
-| **Tier 2** | **Normalization & Resolvers** | `detection/normalization.py`, `detection/steam_resolver.py` | Pure zone/menu string normalization and Steam/Proton/Linux prefix path resolution. |
-| **Tier 3** | **Telemetry Ingestion & State** | `detection/detector.py`, `detection/save_reader.py`, `core/presence.py` | Non-blocking telemetry ingestion (`0x7`), binary `.sav` save parsing via `mmap`, immutable `GameState` derivation, and `PresencePayload` DTO mapping. |
+| **Tier 2** | **Normalization & Resolvers** | `detection/normalization.py`, `detection/steam_resolver.py`, `detection/language_reader.py` | Pure zone/menu string normalization, language detection, and Windows Steam library/path resolution (with safe POSIX test fallbacks). |
+| **Tier 3** | **Telemetry Ingestion & State** | `detection/bridge_provider.py`, `detection/detector.py`, `detection/save_reader.py`, `core/presence.py` | Non-blocking telemetry ingestion (`0x7`), binary `.sav` save parsing via `mmap`, immutable `GameState` derivation, and `PresencePayload` DTO mapping. |
 | **Tier 4** | **Wire Presence & Protocols** | `ui/presentation.py`, `integrations/discord_rpc.py`, `integrations/bridge_installer.py` | Pure system tray text formatters (no re-export shim), Discord IPC binary `<II` wire framing, and UE4SS bridge mod deployment. |
 | **Tier 5** | **Orchestration & App Shell** | `core/orchestrator.py`, `ui/tray_app.py`, `core/smoke.py`, `core/app.py`, `__main__.py`, `__init__.py` | Headless lifecycle coordination, system tray GUI, single-instance mutex gating, startup smoke tests, and CLI entrypoint. |
 
@@ -158,13 +160,14 @@ The application runtime maintains resilient execution across host process faults
       * Thread-safe subscriber registration guarded by reentrant synchronization locks (`_subscribers_lock`), eliminating race conditions during dynamic listener attachment/detachment.
       * State transitions (`step_update()`) cleanly separate state derivation, presence dirty-checking, and listener notification.
       * Listeners are invoked with `(game_state: GameState, is_active: bool)` synchronously within the worker tick or test harness, ensuring deterministic notification without intermediate thread race conditions or dropped frames.
-11. **Unified Cross-Platform Resolution via `SteamCompatResolver`**:
-    - Centralized SSOT in `detection/steam_resolver.py` unifying path resolution across Windows native, standard Linux, and Steam Deck Proton:
-      * **Windows**: Dynamically resolves Steam installation via Windows Registry keys (`HKEY_CURRENT_USER\Software\Valve\Steam`, `HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam`, `HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam`) through `platform.winreg_read_value`.
-      * **Linux & Steam Deck**: Scans canonical Steam roots (`~/.local/share/Steam`, `~/.steam/steam`, `~/.steam/root`, and Flatpak `~/.var/app/com.valvesoftware.Steam/.local/share/Steam`).
-      * **VDF Parser & Proton SD Card Support**: `get_steam_libraries()` parses Valve Data Format (`libraryfolders.vdf`) to discover external and secondary Steam libraries (including Steam Deck SD card mounts) without external dependencies.
-      * **Proton / Wine Prefix Resolution**: Locates App ID `1903340` compat data prefix (`compatdata/1903340/pfx`), resolving emulated Windows paths (`drive_c/users/steamuser/AppData/Local/...`) into native POSIX host paths.
-      * Serves as the sole unified resolver mapping `%TEMP%\expedition33_status.json` and save directories across all platforms.
+11. **Runtime Perimeter & Path Resolution (`SteamCompatResolver`)**:
+    - **Windows-Only Runtime**: Production execution targets Windows exclusively; Linux and macOS are supported strictly for development, testing, and CI verification.
+    - Centralized SSOT in `detection/steam_resolver.py` unifying path resolution:
+      * **Windows (Runtime)**: Dynamically resolves Steam installation via Windows Registry keys (`HKEY_CURRENT_USER\Software\Valve\Steam`, `HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam`, `HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam`) through `platform.winreg_read_value`.
+      * **Linux / macOS (Dev & CI)**: Provides injectable environment, `libraryfolders.vdf` parsing, and safe temp/custom path fallbacks for cross-OS testability without runtime Proton/Wine prefix emulation.
+12. **Pre-Cleanup vs. Canonical Normalization Boundary**:
+    - **`bridge/scripts/main.lua` (Pre-Cleanup)**: Performs lightweight syntactic pre-cleanup at the UE4SS Lua source (`clean_enemy_bp_name`, `clean_level_name`), stripping UE5 blueprint suffixes (`_C`, `_C_%d+`, `_%d+$`, `_V%d+$`), splitting CamelCase, replacing underscores with spaces, and normalizing `"Chromatic"` prefixes to `"Alpha"`.
+    - **`detection/normalization.py` (Canonical Normalization)**: Owns all domain-level canonicalization against `assets/game_data.json`—language code normalization (`normalize_language_code`), alphanumeric key indexing (`_normalize_alphanumeric_key`), zone/menu/boss/checkpoint/tower lookup and aliasing, and `MenuSubstate` classification.
 
 ---
 
@@ -198,7 +201,7 @@ Written atomically by `bridge/scripts/main.lua` in UTF-8 and packaged determinis
 - `floor` / `tower_floor` / `tower_trial`: Endless Tower stage and trial metadata (`floor` preserved for backwards compatibility).
 
 ### 4.2. Discord Native IPC Binary Frame (`<II`)
-Discord Named Pipe (`\\.\pipe\discord-ipc-0`..`9` on Windows, UNIX socket on POSIX) packet wire format:
+Discord Named Pipe (`\\.\pipe\discord-ipc-0`..`9` on Windows runtime; UNIX socket in dev/CI) packet wire format:
 
 | Field | Wire Type & Layout | Size | Semantics & Format |
 | :--- | :--- | :---: | :--- |
@@ -232,9 +235,12 @@ Startup persistence is registered under `HKEY_CURRENT_USER` (requiring zero admi
 | **Payload Value** | `"C:\Path\To\Expedition33_RPC.exe"` *(points to `pythonw.exe` in development)* |
 In development mode, points to `pythonw.exe` to suppress console allocation.
 
-### 4.5. Standalone Packaging SSOT (`build_exe.py`)
+### 4.5. Standalone Packaging SSOT (`build_exe.py`), `settings.json` & `bridge.zip` Pinning
 `build_exe.py` serves as the exclusive Single Source of Truth generator for building the standalone production executable via PyInstaller.
 Manual `.spec` file generation is formally deprecated and eliminated; all compilation flags, bundle metadata, and static asset inclusions (`icon.ico`, `icon.png`, `bridge.zip`, `game_data.json`) are programmatically declared and enforced in `build_exe.py` with parity verified by `tests/ci/test_build_packaging_parity.py`.
+
+- **`settings.json` (`SETTINGS_SCHEMA_VERSION = 1`)**: User preferences are persisted atomically with a backward-compatible `schema_version` integer field; unknown keys in existing files are preserved across loads and saves.
+- **`assets/bridge.zip` SHA-256 Pinning**: `tools/build_bridge_zip.py --check` enforces exact SHA-256 parity for `bridge/scripts/main.lua` and pins the 4 preserved upstream UE4SS entries (`dwmapi.dll`, `ue4ss/UE4SS.dll`, `ue4ss/UE4SS-settings.ini`, `ue4ss/Mods/mods.txt`) against `PINNED_PRESERVED_SHA256`.
 
 ---
 
@@ -259,7 +265,7 @@ To guarantee instantaneous developer iteration alongside absolute CI stability, 
 
 | Tier | Marker / Profile | Scope & Constraints | SLA | Command |
 | :--- | :--- | :--- | :---: | :--- |
-| **Tier 1: Fast Track** | `fast` (`unit`) | Ruff lint/format, Pyright, and pure in-memory unit tests (`unit < 2.0s`); no filesystem I/O, no time delays, zero system calls. | **< 2.5s** | `uv run python tools/run_matrix.py --tier fast` |
+| **Tier 1: Fast Track** | `fast` (`unit`) | Ruff lint/format, Pyright, and pure in-memory unit tests (`unit < 2.0s`); no filesystem I/O, no time delays, zero system calls. | **< 5.0s** | `uv run python tools/run_matrix.py --tier fast` |
 | **Tier 2: PR Gate** | `pr` (`integration`) | `fast` + integration tests (`integration < 5.0s`) + `tools/build_bridge_zip.py --check`. | **< 8.0s** | `uv run python tools/run_matrix.py --tier pr` |
 | **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram tests + cross-OS Pyright (Windows/Linux) + Prettier + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
 | **Tier 4: Soak (Opt-in)** | `soak` | Long-running soak tests and `verify_save_reader_dormancy.py`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |

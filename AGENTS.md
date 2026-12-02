@@ -6,14 +6,13 @@ Imperative directives for LLMs and developers modifying this codebase. Zero ambi
 
 Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push unverified code.
 
-- **Fast Track (Pre-commit Runner - SLA < 2.5s)**:
-  `uv run python tools/pre_commit.py`
-  *(Runs `ruff check`, `ruff format --check`, `pyright`, and `pytest -m unit` with fail-fast semantics)*
 - **4-Tier Verification Matrix (`tools/run_matrix.py`)**:
-  - `uv run python tools/run_matrix.py --tier fast` *(SLA < 2.5s: lint, format, pyright, unit)*
+  - `uv run python tools/run_matrix.py --tier fast` *(SLA < 5.0s: lint, format, pyright, unit)*
   - `uv run python tools/run_matrix.py --tier pr` *(SLA < 8.0s: fast + integration + `build_bridge_zip.py --check`)*
   - `uv run python tools/run_matrix.py --tier release` *(SLA < 15.0s: pr + CI tests + Win/Linux pyright + prettier + game_data + smoke)*
   - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: soak tests + save reader dormancy)*
+  - Add `--strict-sla` to fail the run if any tier exceeds its SLA budget.
+  *(Note: `tools/pre_commit.py` is a thin wrapper around `--tier fast`)*
 - **Bridge Mod Parity**:
   `uv run python tools/build_bridge_zip.py --check` *(verifies `bridge/scripts/main.lua` matches `assets/bridge.zip`)*
 
@@ -23,8 +22,8 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
 2. **6-Tier Acyclic DAG (AST-Enforced)**: Lower tiers never import higher tiers (`test_strict_6_tier_dag_hierarchy`):
    - Tier 0: `_version`, `core/platform`, `core/resources`, `core/settings`, `detection/timer_tracker`
    - Tier 1: `detection/game_data`, `core/startup`, `integrations/updater`
-   - Tier 2: `detection/normalization`, `detection/steam_resolver`
-   - Tier 3: `detection/detector`, `detection/save_reader`, `core/presence`
+   - Tier 2: `detection/normalization`, `detection/steam_resolver`, `detection/language_reader`
+   - Tier 3: `detection/bridge_provider`, `detection/detector`, `detection/save_reader`, `core/presence`
    - Tier 4: `ui/presentation`, `integrations/discord_rpc`, `integrations/bridge_installer`
    - Tier 5: `core/orchestrator`, `ui/tray_app`, `core/smoke`, `core/app`, `__main__`, `__init__`
 3. **Resource-Critical Loop Protection**:
