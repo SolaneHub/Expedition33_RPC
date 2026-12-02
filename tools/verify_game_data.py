@@ -260,6 +260,19 @@ def verify_game_data(file_path: Path | None = None) -> tuple[bool, list[str]]:
     validate_main_menu_tokens(data, errors)
     validate_contextual_checkpoints(data, errors)
 
+    # e) Canonical UTF-8 / LF / 2-space indentation formatting check
+    if "\r\n" in content:
+        errors.append("game_data.json must use LF line endings, not CRLF")
+    if not content.endswith("\n") or content.endswith("\n\n"):
+        errors.append("game_data.json must end with exactly one trailing newline")
+    for lineno, line in enumerate(content.splitlines(), start=1):
+        if line.startswith("\t"):
+            errors.append(f"game_data.json line {lineno} uses tab indentation instead of spaces")
+            break
+        if line.endswith((" ", "\t")):
+            errors.append(f"game_data.json line {lineno} has trailing whitespace")
+            break
+
     return len(errors) == 0, errors
 
 

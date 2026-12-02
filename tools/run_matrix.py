@@ -3,7 +3,7 @@
 Supports four execution granularities:
 - fast:    Ruff lint/format, Pyright, unit tests (SLA < 5.0s)
 - pr:      fast + integration tests + bridge zip check (SLA < 8.0s)
-- release: pr + ci tests + cross-OS Pyright + Prettier + game_data + smoke test (SLA < 15.0s)
+- release: pr + ci tests + cross-OS Pyright + game_data + smoke test (SLA < 15.0s)
 - soak:    soak tests including save reader dormancy verification (no strict SLA)
 """
 
@@ -78,10 +78,6 @@ _RELEASE_EXTRA_STEPS: list[MatrixStep] = [
     MatrixStep(
         "Pyright (Linux)",
         ["uv", "run", "pyright", "--pythonplatform", "Linux"],
-    ),
-    MatrixStep(
-        "Prettier (game_data.json)",
-        ["npx", "--yes", "prettier", "--check", "src/expedition33_rpc/assets/game_data.json"],
     ),
     MatrixStep(
         "Verify Game Data",

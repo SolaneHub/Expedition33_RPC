@@ -32,7 +32,21 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      - name: Install Lua
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            sudo apt-get update && sudo apt-get install -y lua5.4
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            brew install lua
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            choco install lua -y
+            echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+          fi
+        shell: bash
+
       - name: Run Verification Matrix (Release Tier)
+        env:
+          REQUIRE_LUA_RUNTIME: "1"
         run: uv run python tools/run_matrix.py --tier release
 
       - name: Build Standalone Executable
@@ -60,8 +74,12 @@ jobs:
           }
 
   soak:
-    name: Soak & Chaos Verification
-    runs-on: ubuntu-latest
+    name: Soak & Chaos Verification (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
 
     steps:

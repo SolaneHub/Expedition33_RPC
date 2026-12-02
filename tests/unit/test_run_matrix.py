@@ -38,6 +38,8 @@ def test_tier_step_hierarchy_and_commands() -> None:
     for step in release_steps:
         if "pytest" in step.command or "--smoke-test" in step.command:
             assert step.env_overrides == {"PYSTRAY_BACKEND": "dummy"}
+        assert "npx" not in step.command
+        assert "prettier" not in step.command
 
     assert any("soak" in step.command for step in soak_steps)
 
