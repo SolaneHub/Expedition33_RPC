@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.8.0] - 2026-12-02
+
+### Windows-Only Runtime & Discord Error Handling
+- **Runtime Pruning & IPC Error Unification (`detection.steam_resolver`, `integrations.discord_rpc`)**:
+  - Pruned Linux/Proton runtime paths from `steam_resolver.py` to align with the Windows-only runtime contract.
+  - Unified Discord IPC error handling in `discord_rpc.py`.
+
+### Modular Decomposition & OrchestratorStatus
+- **Detector Decomposition, Updater Simplification & UI Adoption (`detection.bridge_provider`, `detection.language_reader`, `detection.detector`, `core.orchestrator`, `integrations.updater`, `ui.tray_app`)**:
+  - Extracted `bridge_provider.py` and `language_reader.py` from `detector.py` into dedicated modules.
+  - Simplified `AppUpdater` and adopted `OrchestratorStatus` across `core.orchestrator` and `ui.tray_app`.
+
+### Settings Schema, UE4SS Pinning & Lua Contract Verifier
+- **Configuration & Bridge Integrity (`core.settings`, `tools/build_bridge_zip.py`, `tests/harness/bridge_contract_verifier.py`)**:
+  - Added `schema_version` to `core.settings`.
+  - Added UE4SS SHA-256 pinning and a Lua runtime contract verifier (`bridge_contract_verifier.py`).
+
+### Test Harness Consolidation
+- **Behavioral Harnesses (`tests/harness/`, `core.app`, `core.smoke`)**:
+  - Consolidated Discord and save harnesses (`discord_pipe.py`, `game_session.py`, `orchestrator_chaos_harness.py`, `telemetry_contention_simulator.py`), removed `discord_transport_mock.py`, and decoupled internal test patching.
+
+### Verification Matrix & CI/Release Workflow Unification
+- **4-Tier Matrix & GitHub Actions (`tools/run_matrix.py`, `tools/pre_commit.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`)**:
+  - Enforced `--strict-sla` in `run_matrix.py`, reclassified CI/soak tiers, removed `tools/verify_save_reader_dormancy.py`, and unified CI and Release GitHub workflows.
+
+### Architecture Documentation
+- **Docs Alignment (`AGENTS.md`, `ARCHITECTURE.md`)**:
+  - Aligned `AGENTS.md` and `ARCHITECTURE.md` with the Windows-only runtime and consolidated contracts.
+
 ## [v2.7.0] - 2026-11-25
 
 ### Bridge Mod Source & Deterministic Packaging Parity
