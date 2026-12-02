@@ -209,10 +209,12 @@ class BridgeContractInspector:
         nulls, and empty arrays without failing in CI.
         """
         content = lua_content if lua_content is not None else self.read_mod_script()
+        ok_tpl, tpl_errors = self._verify_with_template_fixtures(content, now)
         lua_bin = shutil.which("lua") or shutil.which("luajit")
         if lua_bin:
-            return self._verify_with_lua_interpreter(lua_bin, content, now)
-        return self._verify_with_template_fixtures(content, now)
+            ok_lua, lua_errors = self._verify_with_lua_interpreter(lua_bin, content, now)
+            return ok_tpl and ok_lua, [*tpl_errors, *lua_errors]
+        return ok_tpl, tpl_errors
 
     def _verify_with_lua_interpreter(
         self,
@@ -300,17 +302,17 @@ write_status(true, 'Duollistes "Alpha" \\\\ Test\\nLine2', 'Old Lumiere', 'Entra
         now: float,
     ) -> tuple[bool, list[str]]:
         errors: list[str] = []
-        template = self.extract_write_status_format_template(content)
-        # Render template with escaped strings, empty array, and nulls
+        template = self.extract_write_status_format_template(content).removesuffix("\\n")
+        # Render template with JSON-escaped inner strings (template already wraps "%s" in quotes)
         rendered = template % (
             "true",
-            json.dumps('Duollistes "Alpha" \\ Test\nLine2'),
+            json.dumps('Duollistes "Alpha" \\ Test\nLine2')[1:-1],
             "[]",
-            '"Old Lumiere"',
-            '"Level_Main_OldLumiere"',
-            '"Level_Main_OldLumiere_P"',
-            '"/Game/Maps/OldLumiere"',
-            '"Entrance"',
+            json.dumps("Old Lumiere")[1:-1],
+            json.dumps("Level_Main_OldLumiere")[1:-1],
+            json.dumps("Level_Main_OldLumiere_P")[1:-1],
+            json.dumps("/Game/Maps/OldLumiere")[1:-1],
+            json.dumps("Entrance")[1:-1],
             "null",
             "null",
             "null",
