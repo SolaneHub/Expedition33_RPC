@@ -176,7 +176,7 @@ The application runtime maintains resilient execution across host process faults
 These four contracts are immutable boundaries. Modifications require explicit approval and compatibility guarantees.
 
 ### 4.1. UE4SS Telemetry IPC JSON (`%TEMP%\expedition33_status.json`)
-Written atomically by `bridge/scripts/main.lua` in UTF-8 and packaged deterministically into `assets/bridge.zip` via `tools/build_bridge_zip.py` (verified in CI with `--check`). All 12 emitted keys (including legacy fields preserved for backwards compatibility):
+Written by `bridge/scripts/main.lua` in UTF-8 via direct overwrite (`io.open(status_path, "wb")` + `flush` + `close`, with a `tmp_path` + `os.remove` + `os.rename` fallback if direct open fails) and paired with 6 non-blocking retry reads (`0x7`) on the Python side. Packaged deterministically into `assets/bridge.zip` via `tools/build_bridge_zip.py` (verified in CI with `--check`). All 12 emitted keys (including legacy fields preserved for backwards compatibility):
 ```json
 {
   "in_combat": true,
@@ -267,8 +267,8 @@ To guarantee instantaneous developer iteration alongside absolute CI stability, 
 | :--- | :--- | :--- | :---: | :--- |
 | **Tier 1: Fast Track** | `fast` (`unit`) | Ruff lint/format, Pyright, and pure in-memory unit tests (`unit < 2.0s`); no filesystem I/O, no time delays, zero system calls. | **< 5.0s** | `uv run python tools/run_matrix.py --tier fast` |
 | **Tier 2: PR Gate** | `pr` (`integration`) | `fast` + integration tests (`integration < 5.0s`) + `tools/build_bridge_zip.py --check`. | **< 8.0s** | `uv run python tools/run_matrix.py --tier pr` |
-| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram tests + cross-OS Pyright (Windows/Linux) + Prettier + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
-| **Tier 4: Soak (Opt-in)** | `soak` | Long-running soak tests and `verify_save_reader_dormancy.py`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
+| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram tests + cross-OS Pyright (Windows/Linux) + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
+| **Tier 4: Soak (Opt-in)** | `soak` | Long-running soak tests and `tests/detection/test_save_reader_dormancy.py`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
 This enables sub-second, 100% deterministic end-to-end integration test execution across macOS, Linux, and Windows in CI without requiring the game or Discord to be installed.
 
@@ -277,7 +277,7 @@ This enables sub-second, 100% deterministic end-to-end integration test executio
 ## 6. Open Architectural Tensions & Trade-offs
 
 1. **UE4SS Binary Dependency (`dwmapi.dll` / `UE4SS.dll`)**: `assets/bridge.zip` bundles pre-compiled UE4SS binaries alongside `bridge/scripts/main.lua`. While `main.lua` is source-controlled and deterministically verified by `tools/build_bridge_zip.py --check`, the underlying UE4SS DLLs remain opaque upstream binaries.
-2. **Windows MSVCRT `rename()` Semantics in Lua**: On Windows, `os.rename()` in Lua's MSVCRT runtime fails if the destination file already exists or is momentarily held, requiring delete-then-rename or fallback overwrite patterns paired with 6 non-blocking retry reads (`0x7`) on the Python side.
+2. **Windows MSVCRT `rename()` Semantics in Lua**: On Windows, `os.rename()` in Lua's MSVCRT runtime fails if the destination file already exists or is momentarily held. To avoid extra overhead or rename failures in the UE5 loop, `write_status` in `main.lua` performs a direct overwrite (`io.open(..., "wb")` + `flush` + `close`) and falls back to `tmp_path` + `os.remove` + `os.rename` only if direct open fails, while the Python reader handles concurrent reads via 6 non-blocking retry reads (`0x7`).
 3. **Desktop Tray Scope (No Web UI)**: The application is intentionally scoped to a lightweight native system tray (`pystray`) with zero embedded HTTP server or web frontend, trading rich visual configuration for minimal memory footprint and zero port/firewall surface.
 4. **Xbox/WinGDK Discovery vs. Steam VDF**: Steam installations are resolved proactively via `SteamCompatResolver` (`libraryfolders.vdf` + Registry), whereas Xbox/WinGDK (`SandFall-WinGDK-Shipping.exe`) relies on active process detection rather than static manifest parsing.
 5. **Frozen 3+4 Dependencies Policy**: Production runtime dependencies are strictly frozen to 3 packages (`pystray`, `pillow`, `psutil`) and dev dependencies to 4 (`pyinstaller`, `ruff`, `pyright`, `pytest`), enforced by `tests/ci/test_frozen_dependencies.py`. New capabilities must be built with the Python standard library rather than adding third-party packages.
