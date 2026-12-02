@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.harness.clock_harness import DualClockHarness
-from tests.harness.discord_transport_mock import MockDiscordServer
+from tests.harness.discord_pipe import MockDiscordServer
 from tests.harness.fake_services import (
     FakeBridgeInstaller,
     FakeStartupService,

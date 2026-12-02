@@ -7,7 +7,9 @@ import os
 import sys
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 import PIL
 import pystray
@@ -19,12 +21,29 @@ from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.ui.tray_app import ExpeditionTrayApp
 
 
-def run_smoke_test(settings_path: Path | None = None) -> None:
+class SmokeTrayApp(Protocol):
+    """Protocol for tray application validation during smoke testing."""
+
+    def get_icon_image(self) -> object: ...
+
+
+def run_smoke_test(
+    settings_path: Path | None = None,
+    *,
+    assets_dir: Path | None = None,
+    tray_app_factory: Callable[[AppOrchestrator], SmokeTrayApp] | None = None,
+) -> None:
     """Executes a smoke test validating essential imports, assets, and core initialization."""
-    icon_png = get_resource_path("icon.png")
-    icon_ico = get_resource_path("icon.ico")
-    bridge_zip = get_resource_path("bridge.zip")
-    game_data_json = get_resource_path("game_data.json")
+    icon_png = get_resource_path("icon.png") if assets_dir is None else str(assets_dir / "icon.png")
+    icon_ico = get_resource_path("icon.ico") if assets_dir is None else str(assets_dir / "icon.ico")
+    bridge_zip = (
+        get_resource_path("bridge.zip") if assets_dir is None else str(assets_dir / "bridge.zip")
+    )
+    game_data_json = (
+        get_resource_path("game_data.json")
+        if assets_dir is None
+        else str(assets_dir / "game_data.json")
+    )
     assets = (icon_png, icon_ico, bridge_zip, game_data_json)
     if not all(os.path.isfile(a) for a in assets):
         sys.exit(1)
@@ -59,7 +78,8 @@ def run_smoke_test(settings_path: Path | None = None) -> None:
 
         _ = pystray.__name__
         _ = PIL.__name__
-        tray_app = ExpeditionTrayApp(orchestrator=orchestrator)
+        make_tray_app = ExpeditionTrayApp if tray_app_factory is None else tray_app_factory
+        tray_app = make_tray_app(orchestrator)
         _icon = tray_app.get_icon_image()
         if _icon is None:
             sys.exit(1)

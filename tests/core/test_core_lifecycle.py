@@ -6,6 +6,7 @@ import ctypes
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 import zipfile
@@ -24,6 +25,7 @@ from expedition33_rpc.core.platform import (
 )
 from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.core.settings import SettingsService
+from expedition33_rpc.core.smoke import run_smoke_test
 
 # ---------------------------------------------------------------------------
 # Settings Persistence Tests
@@ -33,8 +35,10 @@ from expedition33_rpc.core.settings import SettingsService
 @pytest.mark.unit
 def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(tmp_path: Path) -> None:
     """Verifies that disk I/O / file lock errors during atomic save prevent RAM-disk desynchronization."""
+    from tests.harness import DiscordPipeSimulator
+
     from expedition33_rpc.core.orchestrator import AppOrchestrator
-    from expedition33_rpc.integrations.discord_rpc import DiscordRPCManager
+    from expedition33_rpc.integrations.discord_rpc import DiscordIPCClient, DiscordRPCManager
 
     custom_json = tmp_path / "locked_settings.json"
     service = SettingsService(path=custom_json)
@@ -43,24 +47,6 @@ def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(tmp_pat
     assert service.set_anti_spoiler_enabled(False) is True
     assert service.is_anti_spoiler_enabled() is False
     assert custom_json.is_file()
-
-    # 2. Simulate permission/lock error during atomic rename
-    with patch("pathlib.Path.replace", side_effect=PermissionError("File locked")):
-        success = service.set_anti_spoiler_enabled(True)
-        assert success is False
-
-    # 3. Verify in-memory state did NOT flip to True (no desync with disk)
-    assert service.is_anti_spoiler_enabled() is False
-    assert service.load() is False
-
-    # 4. Verify disk file remains intact and uncorrupted
-    data = json.loads(custom_json.read_text(encoding="utf-8"))
-    assert data["anti_spoiler"] is False
-
-    # 5. Verify AppOrchestrator handles toggle failure without desync
-    from tests.harness import DiscordPipeSimulator
-
-    from expedition33_rpc.integrations.discord_rpc import DiscordIPCClient
 
     pipe = DiscordPipeSimulator()
     rpc = DiscordRPCManager(client=DiscordIPCClient(client_id="test", transport=pipe))
@@ -73,7 +59,23 @@ def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(tmp_pat
         sync_startup=False,
     )
 
-    with patch("pathlib.Path.replace", side_effect=OSError("Lock failure")):
+    # 2. Simulate permission/lock errors during atomic rename for both direct save and orchestrator toggle
+    with patch(
+        "pathlib.Path.replace",
+        side_effect=[PermissionError("File locked"), OSError("Lock failure")],
+    ):
+        success = service.set_anti_spoiler_enabled(True)
+        assert success is False
+
+        # 3. Verify in-memory state did NOT flip to True (no desync with disk)
+        assert service.is_anti_spoiler_enabled() is False
+        assert service.load() is False
+
+        # 4. Verify disk file remains intact and uncorrupted
+        data = json.loads(custom_json.read_text(encoding="utf-8"))
+        assert data["anti_spoiler"] is False
+
+        # 5. Verify AppOrchestrator handles toggle failure without desync
         toggled_val = orchestrator.toggle_anti_spoiler()
         assert toggled_val is False
         assert service.is_anti_spoiler_enabled() is False
@@ -114,30 +116,28 @@ def test_is_startup_enabled_command_validation(tmp_path: Path) -> None:
     from tests.harness.fake_services import FakeWinreg
 
     run_key = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
+    run_key_lower = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY.lower())
 
     fake_py = tmp_path / "python.exe"
     fake_py.touch()
-
-    # Module command format: "path/to/python.exe" -m expedition33_rpc
-    module_cmd = f'"{fake_py}" -m expedition33_rpc'
-    reg_module = FakeWinreg(initial={run_key: {startup.APP_NAME: (module_cmd, FakeWinreg.REG_SZ)}})
-    with patch("expedition33_rpc.core.startup.winreg", reg_module):
-        assert startup.is_startup_enabled() is True
-
-    # Frozen command format: "path/to/Expedition33_RPC.exe"
     fake_exe = tmp_path / "Expedition33_RPC.exe"
     fake_exe.touch()
+
+    module_cmd = f'"{fake_py}" -m expedition33_rpc'
     frozen_cmd = f'"{fake_exe}"'
-    reg_frozen = FakeWinreg(initial={run_key: {startup.APP_NAME: (frozen_cmd, FakeWinreg.REG_SZ)}})
-    with patch("expedition33_rpc.core.startup.winreg", reg_frozen):
+    missing_cmd = f'"{tmp_path / "nonexistent.exe"}"'
+
+    reg = FakeWinreg(initial={run_key: {startup.APP_NAME: (module_cmd, FakeWinreg.REG_SZ)}})
+    with patch("expedition33_rpc.core.startup.winreg", reg):
+        # Module command format: "path/to/python.exe" -m expedition33_rpc
         assert startup.is_startup_enabled() is True
 
-    # Missing binary returns False
-    missing_cmd = f'"{tmp_path / "nonexistent.exe"}"'
-    reg_missing = FakeWinreg(
-        initial={run_key: {startup.APP_NAME: (missing_cmd, FakeWinreg.REG_SZ)}}
-    )
-    with patch("expedition33_rpc.core.startup.winreg", reg_missing):
+        # Frozen command format: "path/to/Expedition33_RPC.exe"
+        reg.keys[run_key_lower][startup.APP_NAME] = (frozen_cmd, FakeWinreg.REG_SZ)
+        assert startup.is_startup_enabled() is True
+
+        # Missing binary returns False
+        reg.keys[run_key_lower][startup.APP_NAME] = (missing_cmd, FakeWinreg.REG_SZ)
         assert startup.is_startup_enabled() is False
 
 
@@ -170,20 +170,6 @@ def test_startup_enable_disable_and_toggle() -> None:
 
 
 @pytest.mark.unit
-def test_toggle_startup_when_winreg_absent_or_permission_error() -> None:
-    """Verifies toggle_startup returns False (never True) when winreg is absent or raises PermissionError."""
-    from tests.harness.fake_services import FakeWinreg
-
-    with patch("expedition33_rpc.core.startup.winreg", None):
-        assert startup.toggle_startup() is False
-
-    fake_perm_err = FakeWinreg()
-    fake_perm_err.open_error = PermissionError("Access denied")
-    with patch("expedition33_rpc.core.startup.winreg", fake_perm_err):
-        assert startup.toggle_startup() is False
-
-
-@pytest.mark.unit
 def test_startup_disabled_when_winreg_none() -> None:
     with patch.object(startup, "winreg", None):
         assert startup.is_startup_enabled() is False
@@ -197,18 +183,9 @@ def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> 
     """Verifies toggle_startup returns real is_startup_enabled() state when registry mutation fails."""
     from tests.harness.fake_services import FakeWinreg
 
-    run_key_tuple = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
+    class ConfigurableWinreg(FakeWinreg):
+        deny_write_open: bool = False
 
-    # 1. Initially disabled; SetValueEx fails -> toggle_startup must return False
-    fake_enable_fail = FakeWinreg(initial={run_key_tuple: {}})
-    fake_enable_fail.set_error = PermissionError("Access is denied")
-    with patch("expedition33_rpc.core.startup.winreg", fake_enable_fail):
-        assert startup.is_startup_enabled() is False
-        assert startup.toggle_startup() is False
-        assert startup.is_startup_enabled() is False
-
-    # 2. Initially enabled; OpenKey(KEY_SET_VALUE) fails -> toggle_startup must return True
-    class WriteDeniedWinreg(FakeWinreg):
         def OpenKey(
             self,
             key: int,
@@ -216,20 +193,32 @@ def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> 
             reserved: int = 0,
             access: int = FakeWinreg.KEY_READ,
         ) -> Any:
-            if access == self.KEY_SET_VALUE:
+            if self.deny_write_open and access == self.KEY_SET_VALUE:
                 raise PermissionError("Access is denied")
             return super().OpenKey(key, sub_key, reserved=reserved, access=access)
 
+    run_key_tuple = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
+    run_key_lower = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY.lower())
     fake_exe = tmp_path / "Expedition33_RPC.exe"
     fake_exe.touch()
-    fake_disable_fail = WriteDeniedWinreg(
-        initial={
-            run_key_tuple: {
-                startup.APP_NAME: (f'"{fake_exe}"', FakeWinreg.REG_SZ),
-            }
-        }
-    )
-    with patch("expedition33_rpc.core.startup.winreg", fake_disable_fail):
+
+    reg = ConfigurableWinreg(initial={run_key_tuple: {}})
+    with patch("expedition33_rpc.core.startup.winreg", reg):
+        # 1. OpenKey raises PermissionError -> toggle_startup returns False
+        reg.open_error = PermissionError("Access denied")
+        assert startup.toggle_startup() is False
+        reg.open_error = None
+
+        # 2. Initially disabled; SetValueEx fails -> toggle_startup must return False
+        reg.set_error = PermissionError("Access is denied")
+        assert startup.is_startup_enabled() is False
+        assert startup.toggle_startup() is False
+        assert startup.is_startup_enabled() is False
+        reg.set_error = None
+
+        # 3. Initially enabled; OpenKey(KEY_SET_VALUE) fails -> toggle_startup must return True
+        reg.keys[run_key_lower][startup.APP_NAME] = (f'"{fake_exe}"', FakeWinreg.REG_SZ)
+        reg.deny_write_open = True
         assert startup.is_startup_enabled() is True
         assert startup.toggle_startup() is True
         assert startup.is_startup_enabled() is True
@@ -310,28 +299,53 @@ def test_get_resource_path_frozen_meipass(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_single_instance_cross_platform_guards(tmp_path: Path) -> None:
-    try:
-        with (
-            patch.dict(os.environ, {"EXPEDITION33_LOCK_FILE": str(tmp_path / "darwin.lock")}),
-            patch("sys.platform", "darwin"),
-        ):
-            assert is_already_running() is False
-        release_single_instance_lock()
+    """Verifies environment lock overrides and real OS contention for is_already_running()."""
+    repo_root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root / "src")
 
-        with (
-            patch.dict(os.environ, {"EXPEDITION33_LOCK_FILE": str(tmp_path / "linux.lock")}),
-            patch("sys.platform", "linux"),
-        ):
-            assert is_already_running() is False
-        release_single_instance_lock()
+    if sys.platform == "win32":
+        test_mutex = f"Local\\TestGuardMutex_{os.getpid()}_{time.monotonic_ns()}"
+        env["EXPEDITION33_MUTEX_NAME"] = test_mutex
+        script = (
+            "from expedition33_rpc.core.platform import is_already_running, release_single_instance_lock\n"
+            "assert is_already_running() is False\n"
+            "release_single_instance_lock()\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=5.0
+        )
+        assert proc.returncode == 0, proc.stderr
 
-        with (
-            patch("sys.platform", "linux"),
-            patch("expedition33_rpc.core.platform.SingleInstanceLock.acquire", return_value=False),
-        ):
-            assert is_already_running() is True
-    finally:
-        release_single_instance_lock()
+        lock = SingleInstanceLock(mutex_name=test_mutex)
+        assert lock.acquire() is True
+        try:
+            assert is_already_running(mutex_name=test_mutex) is True
+        finally:
+            release_single_instance_lock()
+            lock.release()
+    else:
+        env_lock_file = tmp_path / "env_guard.lock"
+        env["EXPEDITION33_LOCK_FILE"] = str(env_lock_file)
+        script = (
+            "from expedition33_rpc.core.platform import is_already_running, release_single_instance_lock\n"
+            "assert is_already_running() is False\n"
+            "release_single_instance_lock()\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=5.0
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert env_lock_file.is_file()
+
+        contention_lock = tmp_path / "contention_guard.lock"
+        holder = SingleInstanceLock(lock_path=contention_lock)
+        assert holder.acquire() is True
+        try:
+            assert is_already_running(lock_path=contention_lock) is True
+        finally:
+            release_single_instance_lock()
+            holder.release()
 
 
 @pytest.mark.unit
@@ -464,26 +478,27 @@ def test_win32_kernel32_typing_and_last_error_flag() -> None:
     if sys.platform != "win32":
         pytest.skip("Win32 ctypes bindings are only initialized on Windows")
 
-    assert platform._kernel32 is not None
+    kernel32 = platform._kernel32
+    assert kernel32 is not None
     # Check that CreateMutexW and PeekNamedPipe exist and are configured
-    assert hasattr(platform._kernel32, "CreateMutexW")
-    assert hasattr(platform._kernel32, "PeekNamedPipe")
-    assert hasattr(platform._kernel32, "CreateFileW")
-    assert hasattr(platform._kernel32, "CloseHandle")
+    assert hasattr(kernel32, "CreateMutexW")
+    assert hasattr(kernel32, "PeekNamedPipe")
+    assert hasattr(kernel32, "CreateFileW")
+    assert hasattr(kernel32, "CloseHandle")
 
     # Verify argtypes and restype
     from ctypes import wintypes
 
     expected_sec_attr = getattr(wintypes, "LPSECURITY_ATTRIBUTES", wintypes.LPVOID)
-    assert platform._kernel32.CreateMutexW.restype == wintypes.HANDLE
-    assert list(platform._kernel32.CreateMutexW.argtypes) == [
+    assert kernel32.CreateMutexW.restype == wintypes.HANDLE
+    assert list(kernel32.CreateMutexW.argtypes) == [
         expected_sec_attr,
         wintypes.BOOL,
         wintypes.LPCWSTR,
     ]
-    assert platform._kernel32.CloseHandle.restype == wintypes.BOOL
-    assert list(platform._kernel32.CloseHandle.argtypes) == [wintypes.HANDLE]
-    assert platform._kernel32.PeekNamedPipe.restype == wintypes.BOOL
+    assert kernel32.CloseHandle.restype == wintypes.BOOL
+    assert list(kernel32.CloseHandle.argtypes) == [wintypes.HANDLE]
+    assert kernel32.PeekNamedPipe.restype == wintypes.BOOL
     expected_peek_argtypes = [
         wintypes.HANDLE,
         wintypes.LPVOID,
@@ -492,14 +507,14 @@ def test_win32_kernel32_typing_and_last_error_flag() -> None:
         ctypes.POINTER(wintypes.DWORD),
         ctypes.POINTER(wintypes.DWORD),
     ]
-    assert [getattr(t, "_type_", t) for t in platform._kernel32.PeekNamedPipe.argtypes] == [
+    assert [getattr(t, "_type_", t) for t in kernel32.PeekNamedPipe.argtypes] == [
         getattr(t, "_type_", t) for t in expected_peek_argtypes
     ]
 
     # Verify use_last_error works by verifying ctypes get_last_error updates after a Win32 call
     ctypes.set_last_error(0)
     # PeekNamedPipe with an invalid handle (0) should fail and set last_error (e.g. ERROR_INVALID_HANDLE = 6)
-    res = platform._kernel32.PeekNamedPipe(0, None, 0, None, None, None)
+    res = kernel32.PeekNamedPipe(0, None, 0, None, None, None)
     assert res == 0
     assert ctypes.get_last_error() != 0
 
@@ -540,7 +555,7 @@ def test_peek_named_pipe_ready_cross_platform_and_handles() -> None:
     assert peek_named_pipe_ready(MockStream()) is True
     assert peek_named_pipe_ready(-1) is True
 
-    # 3. Handle closing or broken pipe triggers ConnectionError
+    # 3-5. Win32 PeekNamedPipe outcomes via a single configurable FakeKernel32 patch scope
     class FakeKernel32:
         def __init__(self, ret_val: int = 1, avail_bytes: int = 0) -> None:
             self.ret_val = ret_val
@@ -549,32 +564,26 @@ def test_peek_named_pipe_ready_cross_platform_and_handles() -> None:
         def PeekNamedPipe(
             self, _h: Any, _buf: Any, _sz: Any, _read: Any, avail_ref: Any, _left: Any
         ) -> int:
-            if avail_ref is not None and hasattr(avail_ref, "_obj"):
-                avail_ref._obj.value = self.avail_bytes
+            if avail_ref is not None:
+                ctypes.cast(avail_ref, ctypes.POINTER(ctypes.c_ulong))[0] = self.avail_bytes
             return self.ret_val
 
-    broken_kernel32 = FakeKernel32(ret_val=0)
+    fake_kernel32 = FakeKernel32(ret_val=0)
     with (
         patch("sys.platform", "win32"),
-        patch("expedition33_rpc.core.platform._kernel32", broken_kernel32),
-        pytest.raises(ConnectionError, match="Named pipe broken or closed"),
+        patch("expedition33_rpc.core.platform._kernel32", fake_kernel32),
     ):
-        peek_named_pipe_ready(999)
+        # 3. Handle closing or broken pipe triggers ConnectionError
+        with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
+            peek_named_pipe_ready(999)
 
-    # 4. Handle with bytes available returns True immediately
-    ready_kernel32 = FakeKernel32(ret_val=1, avail_bytes=42)
-    with (
-        patch("sys.platform", "win32"),
-        patch("expedition33_rpc.core.platform._kernel32", ready_kernel32),
-    ):
+        # 4. Handle with bytes available returns True immediately
+        fake_kernel32.ret_val = 1
+        fake_kernel32.avail_bytes = 42
         assert peek_named_pipe_ready(999, timeout=0.1) is True
 
-    # 5. Handle with 0 bytes available returns False on timeout
-    empty_kernel32 = FakeKernel32(ret_val=1, avail_bytes=0)
-    with (
-        patch("sys.platform", "win32"),
-        patch("expedition33_rpc.core.platform._kernel32", empty_kernel32),
-    ):
+        # 5. Handle with 0 bytes available returns False on timeout
+        fake_kernel32.avail_bytes = 0
         start = time.perf_counter()
         assert peek_named_pipe_ready(999, timeout=0.03) is False
         assert time.perf_counter() - start >= 0.02
@@ -588,29 +597,22 @@ def test_peek_named_pipe_ready_cross_platform_and_handles() -> None:
 @pytest.mark.integration
 def test_main_already_running_exits() -> None:
     """Verifies that main() exits cleanly with status 0 if another instance is already running."""
-    with (
-        patch("sys.platform", "win32"),
-        patch("expedition33_rpc.core.app.is_already_running", return_value=True),
-    ):
-        with pytest.raises(SystemExit) as exc_info:
-            main()
-        assert exc_info.value.code == 0
+    with pytest.raises(SystemExit) as exc_info:
+        main(argv=[], is_running_check=lambda: True)
+    assert exc_info.value.code == 0
 
 
 @pytest.mark.integration
 def test_main_smoke_test_invocation() -> None:
     """Verifies that main() executes cleanly under --smoke-test flag."""
-    with patch("sys.argv", ["expedition33_rpc", "--smoke-test"]):
-        with pytest.raises(SystemExit) as exc_info:
-            main()
-        assert exc_info.value.code == 0
+    with pytest.raises(SystemExit) as exc_info:
+        main(argv=["expedition33_rpc", "--smoke-test"])
+    assert exc_info.value.code == 0
 
 
 @pytest.mark.unit
 def test_smoke_test_runs_without_tkinter() -> None:
     """Verifies that run_smoke_test succeeds even if tkinter is uninstalled/unavailable."""
-    from expedition33_rpc.core.smoke import run_smoke_test
-
     with patch.dict(sys.modules, {"tkinter": None, "_tkinter": None}):
         with pytest.raises(SystemExit) as exc_info:
             run_smoke_test()
@@ -618,57 +620,52 @@ def test_smoke_test_runs_without_tkinter() -> None:
 
 
 @pytest.mark.unit
-def test_smoke_test_missing_assets_exits_one() -> None:
+def test_smoke_test_missing_assets_exits_one(tmp_path: Path) -> None:
     """Verifies that run_smoke_test exits with code 1 if critical assets are missing."""
-    from expedition33_rpc.core.smoke import run_smoke_test
-
-    with patch("os.path.isfile", return_value=False):
-        with pytest.raises(SystemExit) as exc_info:
-            run_smoke_test()
-        assert exc_info.value.code == 1
+    with pytest.raises(SystemExit) as exc_info:
+        run_smoke_test(assets_dir=tmp_path / "missing_assets")
+    assert exc_info.value.code == 1
 
 
 @pytest.mark.unit
 def test_smoke_test_missing_icon_exits_one() -> None:
     """Verifies that run_smoke_test exits with code 1 if tray icon cannot be decoded."""
-    from expedition33_rpc.core.smoke import run_smoke_test
 
-    with patch("expedition33_rpc.ui.tray_app.ExpeditionTrayApp.get_icon_image", return_value=None):
-        with pytest.raises(SystemExit) as exc_info:
-            run_smoke_test()
-        assert exc_info.value.code == 1
-
-
-@pytest.mark.unit
-def test_smoke_test_default_isolates_user_config_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Verifies run_smoke_test() uses TemporaryDirectory by default and never touches APPDATA/XDG_CONFIG_HOME."""
-    from expedition33_rpc.core.smoke import run_smoke_test
-
-    isolated_config = tmp_path / "user_config"
-    monkeypatch.setenv("APPDATA", str(isolated_config))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(isolated_config))
+    class NullIconTrayApp:
+        def get_icon_image(self) -> object:
+            return None
 
     with pytest.raises(SystemExit) as exc_info:
-        run_smoke_test()
-    assert exc_info.value.code == 0
-    assert not isolated_config.exists()
+        run_smoke_test(tray_app_factory=lambda _orch: NullIconTrayApp())
+    assert exc_info.value.code == 1
 
 
 @pytest.mark.unit
-def test_smoke_test_explicit_settings_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verifies run_smoke_test(settings_path=...) uses the explicit path without touching default dir."""
-    from expedition33_rpc.core.smoke import run_smoke_test
-
+def test_smoke_test_default_and_explicit_settings_isolation(tmp_path: Path) -> None:
+    """Verifies run_smoke_test() isolates default settings in TemporaryDirectory and supports explicit settings_path."""
+    repo_root = Path(__file__).resolve().parents[2]
     isolated_config = tmp_path / "user_config"
-    monkeypatch.setenv("APPDATA", str(isolated_config))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(isolated_config))
     custom_settings = tmp_path / "custom" / "settings.json"
 
-    with pytest.raises(SystemExit) as exc_info:
-        run_smoke_test(settings_path=custom_settings)
-    assert exc_info.value.code == 0
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root / "src")
+    env["APPDATA"] = str(isolated_config)
+    env["XDG_CONFIG_HOME"] = str(isolated_config)
+    env["PYSTRAY_BACKEND"] = "dummy"
+
+    script = (
+        "from pathlib import Path\n"
+        "from expedition33_rpc.core.smoke import run_smoke_test\n"
+        "for target in (None, Path(r'" + str(custom_settings) + "')):\n"
+        "    try:\n"
+        "        run_smoke_test(settings_path=target)\n"
+        "    except SystemExit as exc:\n"
+        "        assert exc.code == 0, f'Unexpected exit code: {exc.code}'\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=10.0
+    )
+    assert proc.returncode == 0, proc.stderr
     assert custom_settings.parent.is_dir()
     assert not isolated_config.exists()
 
@@ -677,28 +674,20 @@ def test_smoke_test_explicit_settings_path(tmp_path: Path, monkeypatch: pytest.M
 @pytest.mark.parametrize("bad_content", ["{invalid-json", "[]", "{}"])
 def test_smoke_test_invalid_game_data_json_exits_one(tmp_path: Path, bad_content: str) -> None:
     """Verifies run_smoke_test exits with code 1 if game_data.json is invalid or not a non-empty dict."""
-    from expedition33_rpc.core.smoke import run_smoke_test
-
     assets_dir = tmp_path / "assets"
     assets_dir.mkdir()
     for name in ("icon.png", "icon.ico", "bridge.zip"):
         shutil.copy2(get_resource_path(name), assets_dir / name)
     (assets_dir / "game_data.json").write_text(bad_content, encoding="utf-8")
 
-    with patch(
-        "expedition33_rpc.core.smoke.get_resource_path",
-        side_effect=lambda name: str(assets_dir / name),
-    ):
-        with pytest.raises(SystemExit) as exc_info:
-            run_smoke_test(settings_path=tmp_path / "settings.json")
-        assert exc_info.value.code == 1
+    with pytest.raises(SystemExit) as exc_info:
+        run_smoke_test(settings_path=tmp_path / "settings.json", assets_dir=assets_dir)
+    assert exc_info.value.code == 1
 
 
 @pytest.mark.unit
 def test_smoke_test_invalid_or_incomplete_bridge_zip_exits_one(tmp_path: Path) -> None:
     """Verifies run_smoke_test exits with code 1 if bridge.zip is corrupt or missing main.lua."""
-    from expedition33_rpc.core.smoke import run_smoke_test
-
     assets_dir = tmp_path / "assets"
     assets_dir.mkdir()
     for name in ("icon.png", "icon.ico", "game_data.json"):
@@ -708,35 +697,40 @@ def test_smoke_test_invalid_or_incomplete_bridge_zip_exits_one(tmp_path: Path) -
 
     # 1. Corrupt non-zip bytes
     bridge_zip.write_bytes(b"not-a-valid-zip-archive")
-    with patch(
-        "expedition33_rpc.core.smoke.get_resource_path",
-        side_effect=lambda name: str(assets_dir / name),
-    ):
-        with pytest.raises(SystemExit) as exc_info:
-            run_smoke_test(settings_path=tmp_path / "settings1.json")
-        assert exc_info.value.code == 1
+    with pytest.raises(SystemExit) as exc_info:
+        run_smoke_test(settings_path=tmp_path / "settings1.json", assets_dir=assets_dir)
+    assert exc_info.value.code == 1
 
     # 2. Valid zip missing ue4ss/Mods/Expedition33RPC/scripts/main.lua
     with zipfile.ZipFile(bridge_zip, "w") as zf:
         zf.writestr("dwmapi.dll", b"dummy")
-    with patch(
-        "expedition33_rpc.core.smoke.get_resource_path",
-        side_effect=lambda name: str(assets_dir / name),
-    ):
-        with pytest.raises(SystemExit) as exc_info:
-            run_smoke_test(settings_path=tmp_path / "settings2.json")
-        assert exc_info.value.code == 1
+    with pytest.raises(SystemExit) as exc_info:
+        run_smoke_test(settings_path=tmp_path / "settings2.json", assets_dir=assets_dir)
+    assert exc_info.value.code == 1
 
 
 @pytest.mark.integration
-def test_main_runs_and_releases_lock() -> None:
-    """Verifies that normal main() execution releases the single instance lock upon exit."""
+def test_main_runs_and_releases_lock(tmp_path: Path) -> None:
+    """Verifies that normal main() execution wires orchestrator/app and releases lock upon exit."""
+    from tests.harness import (
+        DiscordPipeSimulator,
+        FakeBridgeInstaller,
+        FakeStartupService,
+        FakeUpdater,
+    )
+
+    from expedition33_rpc.core.orchestrator import AppOrchestrator
+    from expedition33_rpc.detection.detector import GameDetector
+    from expedition33_rpc.integrations.discord_rpc import DiscordIPCClient, DiscordRPCManager
+
     app_ran = False
     lock_released = False
+    received_orchestrator: AppOrchestrator | None = None
 
     class FakeApp:
-        def __init__(self, orchestrator: Any = None) -> None:
-            pass
+        def __init__(self, orchestrator: AppOrchestrator) -> None:
+            nonlocal received_orchestrator
+            received_orchestrator = orchestrator
 
         def run(self) -> None:
             nonlocal app_ran
@@ -746,15 +740,29 @@ def test_main_runs_and_releases_lock() -> None:
         nonlocal lock_released
         lock_released = True
 
-    with (
-        patch("expedition33_rpc.core.app.is_already_running", return_value=False),
-        patch("expedition33_rpc.core.orchestrator.AppOrchestrator"),
-        patch("expedition33_rpc.ui.tray_app.ExpeditionTrayApp", FakeApp),
-        patch("expedition33_rpc.core.app.release_single_instance_lock", side_effect=fake_release),
-    ):
-        main()
-        assert app_ran is True
-        assert lock_released is True
+    orchestrator = AppOrchestrator(
+        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        rpc_manager=DiscordRPCManager(
+            client=DiscordIPCClient(client_id="main_test", transport=DiscordPipeSimulator())
+        ),
+        updater=FakeUpdater(),
+        settings_service=SettingsService(path=tmp_path / "settings.json"),
+        bridge_installer=FakeBridgeInstaller(),
+        startup_service=FakeStartupService(),
+        auto_install_bridge=False,
+        sync_startup=False,
+    )
+
+    main(
+        argv=[],
+        is_running_check=lambda: False,
+        release_lock=fake_release,
+        orchestrator=orchestrator,
+        app_factory=FakeApp,
+    )
+    assert app_ran is True
+    assert lock_released is True
+    assert received_orchestrator is orchestrator
 
 
 @pytest.mark.unit

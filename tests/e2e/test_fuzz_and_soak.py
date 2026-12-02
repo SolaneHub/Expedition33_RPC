@@ -19,7 +19,8 @@ from tests.harness.fuzz_generators import (
 from tests.harness.orchestrator_chaos_harness import OrchestratorChaosHarness
 
 from expedition33_rpc.core.presence import build_presence_payload
-from expedition33_rpc.detection.detector import BridgeStateProvider, GameState
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
+from expedition33_rpc.detection.detector import GameState
 from expedition33_rpc.detection.save_reader import SaveFileReader
 from expedition33_rpc.integrations.discord_rpc import DiscordFrameCodec, DiscordIPCClient
 

@@ -23,7 +23,8 @@ from expedition33_rpc.core.orchestrator import (
     OrchestratorStatus,
 )
 from expedition33_rpc.core.settings import SettingsService
-from expedition33_rpc.detection.detector import BridgeStateProvider, GameDetector, GameState
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
+from expedition33_rpc.detection.detector import GameDetector, GameState
 from expedition33_rpc.integrations.discord_rpc import DiscordIPCClient, DiscordRPCManager
 from expedition33_rpc.integrations.updater import UpdateInfo, UpdateState
 
@@ -503,6 +504,8 @@ def test_orchestrator_step_update_respects_cooldown_before_bridge_check() -> Non
         exe_path="/mock/game/win64/Sandfall-Win64-Shipping.exe",
     )
     orchestrator.step_update()
+    if orchestrator._bridge_install_thread is not None:
+        orchestrator._bridge_install_thread.join(timeout=2.0)
     # Throttled by cooldown - install is NOT re-attempted, call count remains 1
     assert not install_done.is_set()
     assert orchestrator.is_bridge_installed() is False

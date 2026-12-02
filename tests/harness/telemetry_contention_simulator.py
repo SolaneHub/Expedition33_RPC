@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from expedition33_rpc.detection.detector import BridgeStateProvider
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 
 
 class TelemetryContentionSimulator:
@@ -52,9 +52,9 @@ class TelemetryContentionSimulator:
         """
         remaining_failures = max(0, failures)
 
-        from expedition33_rpc.detection import detector
+        from expedition33_rpc.detection import bridge_provider
 
-        original_fn = detector._read_file_shared_text
+        original_fn = bridge_provider._read_file_shared_text
 
         def mock_read(path: str | Path) -> str:
             nonlocal remaining_failures
