@@ -10,6 +10,8 @@ import threading
 from pathlib import Path
 from typing import Any, cast
 
+SETTINGS_SCHEMA_VERSION: int = 1
+
 
 def get_default_settings_dir() -> Path:
     """Returns the platform-appropriate configuration directory."""
@@ -69,6 +71,7 @@ class SettingsService:
                             self._raw_data = loaded
 
                 payload = dict(self._raw_data)
+                payload["schema_version"] = SETTINGS_SCHEMA_VERSION
                 payload["anti_spoiler"] = self._anti_spoiler
                 data_str = json.dumps(payload, indent=2)
 
@@ -107,4 +110,4 @@ class SettingsService:
             return self._anti_spoiler
 
 
-__all__ = ["SettingsService", "get_default_settings_dir"]
+__all__ = ["SETTINGS_SCHEMA_VERSION", "SettingsService", "get_default_settings_dir"]

@@ -12,13 +12,14 @@ from tests.harness.bridge_contract_verifier import BridgeContractInspector
 from tools.build_bridge_zip import (
     DEFAULT_LUA_PATH,
     DEFAULT_ZIP_PATH,
+    PINNED_PRESERVED_SHA256,
     PRESERVED_ENTRIES,
     check_bridge_zip,
     rebuild_bridge_zip,
 )
 
 
-@pytest.mark.unit
+@pytest.mark.ci
 def test_bridge_main_lua_matches_zip_and_structure() -> None:
     """Fast unit check: bridge/scripts/main.lua matches bridge.zip and passes structural checks."""
     assert check_bridge_zip(zip_path=DEFAULT_ZIP_PATH, lua_path=DEFAULT_LUA_PATH) == 0
@@ -31,6 +32,19 @@ def test_bridge_main_lua_matches_zip_and_structure() -> None:
 
     ok_contract, contract_errors = inspector.verify_contract_with_provider()
     assert ok_contract, f"Lua contract errors: {contract_errors}"
+
+    ok_runtime, runtime_errors = inspector.verify_lua_runtime_contract(lua_content)
+    assert ok_runtime, f"Lua runtime contract errors: {runtime_errors}"
+
+
+@pytest.mark.ci
+def test_bridge_zip_pinned_ue4ss_sha256_manifest() -> None:
+    """Fast CI check: all preserved UE4SS entries in bridge.zip match the pinned SHA-256 manifest."""
+    assert set(PINNED_PRESERVED_SHA256) == set(PRESERVED_ENTRIES)
+    with zipfile.ZipFile(DEFAULT_ZIP_PATH, "r") as zf:
+        for entry, expected_hash in PINNED_PRESERVED_SHA256.items():
+            actual_hash = hashlib.sha256(zf.read(entry)).hexdigest()
+            assert actual_hash == expected_hash, f"{entry}: {actual_hash} != {expected_hash}"
 
 
 @pytest.mark.integration

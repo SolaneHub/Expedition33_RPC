@@ -16,7 +16,7 @@ import pytest
 from tests.harness.bridge_contract_verifier import BridgeContractInspector
 
 from expedition33_rpc.core.resources import get_resource_path
-from expedition33_rpc.detection.detector import BridgeStateProvider
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.integrations import bridge_installer
 from expedition33_rpc.integrations.bridge_installer import (
     find_game_win64_directory,

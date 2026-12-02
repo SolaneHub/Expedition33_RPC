@@ -87,8 +87,30 @@ def test_settings_service_preserves_external_keys(tmp_path: Path) -> None:
     assert service.set_anti_spoiler_enabled(True) is True
 
     data = json.loads(custom_path.read_text(encoding="utf-8"))
+    assert data["schema_version"] == 1
     assert data["anti_spoiler"] is True
     assert data["external_key"] == "preserved_value"
+
+
+@pytest.mark.unit
+def test_settings_service_v270_backwards_compat_without_schema_version(tmp_path: Path) -> None:
+    custom_path = tmp_path / "v270_settings.json"
+    custom_path.write_text(
+        json.dumps({"anti_spoiler": True, "legacy_flag": "keep_me"}),
+        encoding="utf-8",
+    )
+
+    service = SettingsService(path=custom_path)
+    assert service.is_anti_spoiler_enabled() is True
+    assert service._raw_data.get("legacy_flag") == "keep_me"
+    assert "schema_version" not in json.loads(custom_path.read_text(encoding="utf-8"))
+
+    # Saving writes schema_version: 1 while preserving unknown keys
+    assert service.set_anti_spoiler_enabled(False) is True
+    saved = json.loads(custom_path.read_text(encoding="utf-8"))
+    assert saved["schema_version"] == 1
+    assert saved["anti_spoiler"] is False
+    assert saved["legacy_flag"] == "keep_me"
 
 
 @pytest.mark.unit

@@ -6,13 +6,17 @@ to ensure perfect bidirectional schema alignment with BridgeStateProvider.
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 
 from expedition33_rpc.core.resources import get_resource_path
-from expedition33_rpc.detection.detector import BridgeStateProvider
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 
 
 class BridgeContractInspector:
@@ -189,3 +193,149 @@ class BridgeContractInspector:
             )
 
         return len(errors) == 0, errors
+
+    def verify_lua_runtime_contract(
+        self,
+        lua_content: str | None = None,
+        now: float = 1_700_000_000.0,
+    ) -> tuple[bool, list[str]]:
+        """Verifies main.lua serialization and helper functions at runtime.
+
+        If 'lua' or 'luajit' is available on PATH, executes a stubbed Lua harness
+        invoking json_escape, clean_enemy_bp_name, clean_level_name,
+        format_enemy_summary, and write_status, then validates the emitted JSON
+        through BridgeStateProvider.read_game_data().
+        Otherwise, validates template-generated fixtures with escaped strings,
+        nulls, and empty arrays without failing in CI.
+        """
+        content = lua_content if lua_content is not None else self.read_mod_script()
+        lua_bin = shutil.which("lua") or shutil.which("luajit")
+        if lua_bin:
+            return self._verify_with_lua_interpreter(lua_bin, content, now)
+        return self._verify_with_template_fixtures(content, now)
+
+    def _verify_with_lua_interpreter(
+        self,
+        lua_bin: str,
+        content: str,
+        now: float,
+    ) -> tuple[bool, list[str]]:
+        errors: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            status_file = tmp_path / "expedition33_status.json"
+            harness_file = tmp_path / "harness.lua"
+
+            # Expose local helper functions and redirect STATUS_PATH for isolated execution
+            patched = re.sub(
+                r"\blocal function (clean_enemy_bp_name|clean_level_name|format_enemy_summary|json_escape|write_status)\b",
+                r"function \1",
+                content,
+            )
+            patched = re.sub(
+                r"local\s+status_path\s*=\s*[^\n]+",
+                f"local status_path = {json.dumps(str(status_file))}",
+                patched,
+                count=1,
+            )
+
+            harness_lua = f"""
+-- UE4SS stubs
+function LoopAsync() end
+function ExecuteInGameThread(fn) end
+function RegisterHook() end
+function RegisterLoadMapPostHook() end
+function NotifyOnNewObject() end
+function FindAllOf() return {{}} end
+function StaticFindObject() return nil end
+os.time = function() return {int(now)} end
+
+{patched}
+
+-- 1. json_escape checks
+local esc = json_escape('a"b\\\\c\\nd\\re\\tf\\001')
+assert(esc == 'a\\\\"b\\\\\\\\c\\\\nd\\\\re\\\\tf\\\\u0001', 'json_escape mismatch: ' .. tostring(esc))
+
+-- 2. clean_enemy_bp_name checks
+assert(type(clean_enemy_bp_name('BP_Enemy_Duollistes_C')) == 'string')
+
+-- 3. clean_level_name checks
+assert(type(clean_level_name('/Game/Maps/Level_Main_OldLumiere_P')) == 'string')
+
+-- 4. format_enemy_summary checks
+local empty_sum = format_enemy_summary({{}})
+assert(type(empty_sum) == 'string' or empty_sum == nil)
+
+-- 5. write_status real JSON output with special chars, nulls, and empty arrays
+write_status(true, 'Duollistes "Alpha" \\\\ Test\\nLine2', 'Old Lumiere', 'Entrance', {{}}, nil, nil, 'Level_Main_OldLumiere', 'Level_Main_OldLumiere_P', '/Game/Maps/OldLumiere')
+"""
+            harness_file.write_text(harness_lua, encoding="utf-8")
+            proc = subprocess.run(
+                [lua_bin, str(harness_file)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            if proc.returncode != 0:
+                errors.append(f"Lua harness failed (rc={proc.returncode}): {proc.stderr.strip()}")
+                return False, errors
+
+            if not status_file.is_file():
+                errors.append("Lua harness did not produce expedition33_status.json")
+                return False, errors
+
+            try:
+                parsed = json.loads(status_file.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                errors.append(f"Lua write_status produced invalid JSON: {exc}")
+                return False, errors
+
+            errors.extend(self._validate_parsed_payload(parsed, now))
+        return len(errors) == 0, errors
+
+    def _verify_with_template_fixtures(
+        self,
+        content: str,
+        now: float,
+    ) -> tuple[bool, list[str]]:
+        errors: list[str] = []
+        template = self.extract_write_status_format_template(content)
+        # Render template with escaped strings, empty array, and nulls
+        rendered = template % (
+            "true",
+            '"Duollistes \\"Alpha\\" \\\\ Test\\nLine2"',
+            "[]",
+            '"Old Lumiere"',
+            '"Level_Main_OldLumiere"',
+            '"Level_Main_OldLumiere_P"',
+            '"/Game/Maps/OldLumiere"',
+            '"Entrance"',
+            "null",
+            "null",
+            "null",
+            int(now),
+        )
+        try:
+            parsed = json.loads(rendered)
+        except json.JSONDecodeError as exc:
+            errors.append(f"Template fixture produced invalid JSON: {exc}")
+            return False, errors
+
+        errors.extend(self._validate_parsed_payload(parsed, now))
+        return len(errors) == 0, errors
+
+    def _validate_parsed_payload(self, parsed: dict[str, Any], now: float) -> list[str]:
+        errors: list[str] = []
+
+        class InlineBridgeProvider(BridgeStateProvider):
+            def read_bridge_status(self) -> dict[str, Any] | None:
+                return parsed
+
+        provider = InlineBridgeProvider(epoch_provider=lambda: now)
+        data = provider.read_game_data(min_valid_timestamp=now - 5.0)
+        if data is None:
+            errors.append("BridgeStateProvider.read_game_data() returned None for runtime payload")
+        elif data.get("in_combat") is not True:
+            errors.append(f"Expected in_combat=True, got {data.get('in_combat')!r}")
+        return errors

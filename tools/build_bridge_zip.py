@@ -19,6 +19,12 @@ EXPECTED_ENTRIES: tuple[str, ...] = (
 
 LUA_ENTRY = "ue4ss/Mods/Expedition33RPC/scripts/main.lua"
 PRESERVED_ENTRIES: tuple[str, ...] = tuple(e for e in EXPECTED_ENTRIES if e != LUA_ENTRY)
+PINNED_PRESERVED_SHA256: dict[str, str] = {
+    "dwmapi.dll": "4c6c6482e81c3b1e37df043876476b0076a47ff88dca40f27870cf2e5ff80352",
+    "ue4ss/UE4SS-settings.ini": "585751cb7ed826306b3526193b22c825af1a55f879fde65403a7cccce06efaae",
+    "ue4ss/UE4SS.dll": "288a4fcb32e78a4c57e186db9634ec453916211643ff62961d11d6dbf2fc0db1",
+    "ue4ss/Mods/mods.txt": "78e23d968820a96835589fdda347c2fb343f4e3e04bb21f957c4e7b0c018df4c",
+}
 FIXED_ZIP_DATE_TIME: tuple[int, int, int, int, int, int] = (2025, 1, 1, 0, 0, 0)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -78,7 +84,20 @@ def check_bridge_zip(zip_path: Path = DEFAULT_ZIP_PATH, lua_path: Path = DEFAULT
             )
             return 1
 
-    print(f"OK: {zip_path} is in sync with {lua_path} (sha256={_sha256(expected_lua_bytes)})")
+        for entry, expected_hash in PINNED_PRESERVED_SHA256.items():
+            actual_hash = _sha256(zf.read(entry))
+            if actual_hash != expected_hash:
+                print(
+                    f"ERROR: {entry} inside {zip_path} does not match pinned SHA-256 "
+                    f"(zip sha256={actual_hash}, pinned sha256={expected_hash})",
+                    file=sys.stderr,
+                )
+                return 1
+
+    print(
+        f"OK: {zip_path} is in sync with {lua_path} (sha256={_sha256(expected_lua_bytes)}) "
+        f"and {len(PINNED_PRESERVED_SHA256)} pinned UE4SS entries"
+    )
     return 0
 
 
