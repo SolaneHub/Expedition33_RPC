@@ -12,7 +12,8 @@ import psutil
 import pytest
 
 from expedition33_rpc.core.resources import get_resource_path
-from expedition33_rpc.detection.detector import BridgeStateProvider, GameDetector
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
+from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.detection.game_data import ENDLESS_TOWER_TRIALS
 from expedition33_rpc.detection.normalization import (
     format_checkpoint_tag,

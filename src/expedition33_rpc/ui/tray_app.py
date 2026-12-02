@@ -21,7 +21,7 @@ import pystray
 from PIL import Image
 from pystray import Menu, MenuItem
 
-from expedition33_rpc.core.orchestrator import AppOrchestrator
+from expedition33_rpc.core.orchestrator import AppOrchestrator, OrchestratorStatus
 from expedition33_rpc.core.platform import prompt_folder_selection
 from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.detection.detector import GameState
@@ -47,7 +47,7 @@ class ExpeditionTrayApp:
         self._tray_workers_lock = threading.Lock()
         self._tray_workers: list[threading.Thread] = []
         self.icon: Any = None
-        self._last_menu_state: tuple[Any, ...] | None = None
+        self._last_menu_state: OrchestratorStatus | None = None
         self._menu_state_seq: int = 0
         self._applied_menu_seq: int = 0
         self._folder_picker: Callable[[], str | None] | None = folder_picker
@@ -71,23 +71,7 @@ class ExpeditionTrayApp:
             with self._menu_lock:
                 self._menu_state_seq += 1
                 seq = self._menu_state_seq
-            menu_state = (
-                state.is_running,
-                state.process_pid,
-                state.zone_name,
-                state.raw_zone,
-                state.is_starting,
-                state.in_combat,
-                state.enemy_name,
-                state.tower_floor,
-                state.tower_stage_trial,
-                state.checkpoint_name,
-                self.orchestrator.rpc_manager.is_connected,
-                anti_spoiler,
-                self.orchestrator.is_bridge_installed(),
-                self.orchestrator.is_startup_enabled(),
-                self.orchestrator.updater.state,
-            )
+            menu_state = self.orchestrator.get_status_snapshot()
             with self._menu_lock:
                 if seq <= self._applied_menu_seq:
                     return

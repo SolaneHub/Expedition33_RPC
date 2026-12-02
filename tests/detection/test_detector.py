@@ -17,12 +17,14 @@ from unittest.mock import MagicMock
 import pytest
 from tests.harness import FakeProcess
 
-from expedition33_rpc.detection.detector import (
+from expedition33_rpc.detection.bridge_provider import (
     BridgeStateProvider,
+    _read_file_shared_text,
+)
+from expedition33_rpc.detection.detector import (
     GameDetector,
     GameState,
     SaveReaderProtocol,
-    _read_file_shared_text,
 )
 from expedition33_rpc.detection.timer_tracker import ZoneTimerTracker
 

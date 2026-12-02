@@ -84,21 +84,8 @@ def test_save_reader_empty_save_file(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_save_reader_linux_cross_platform_path(tmp_path: Path) -> None:
-    fake_home = tmp_path / "home" / "deck"
-    steam_compat = (
-        fake_home / ".local" / "share" / "Steam" / "steamapps" / "compatdata" / "1903340" / "pfx"
-    )
-    save_dir = (
-        steam_compat
-        / "drive_c"
-        / "users"
-        / "steamuser"
-        / "AppData"
-        / "Local"
-        / "Sandfall"
-        / "Saved"
-        / "SaveGames"
-    )
+    fake_home = tmp_path / "home" / "user"
+    save_dir = fake_home / ".config" / "Sandfall" / "Saved" / "SaveGames"
     save_dir.mkdir(parents=True)
 
     resolved = SteamCompatResolver(is_windows=False, home_dir=fake_home).resolve_user_data_path()

@@ -163,11 +163,11 @@ class AppUpdater:
         self.available_update: UpdateInfo | None = None
         self.error_message: str | None = None
         self._lock = threading.Lock()
-        self._cancel_event = threading.Event()
-        self._active_cancel_events: set[threading.Event] = set()
+        self._cancelled = False
+        self._active_cancel_event: threading.Event | None = threading.Event()
         self._worker_thread: threading.Thread | None = None
         self._active_threads: set[threading.Thread] = set()
-        self._generation = 0
+        self._active_generation = 0
 
     def _notify_state_change(self) -> None:
         if self.on_state_change:
@@ -181,11 +181,11 @@ class AppUpdater:
         expected_generation: int | None = None,
         cancel_event: threading.Event | None = None,
     ) -> bool:
+        if self._cancelled:
+            return True
         if cancel_event is not None and cancel_event.is_set():
             return True
-        if self._cancel_event.is_set():
-            return True
-        return expected_generation is not None and self._generation != expected_generation
+        return expected_generation is not None and self._active_generation != expected_generation
 
     def _set_state(
         self,
@@ -223,7 +223,7 @@ class AppUpdater:
             if self._is_cancelled_locked(expected_generation, cancel_event):
                 return None
             start_generation = (
-                expected_generation if expected_generation is not None else self._generation
+                expected_generation if expected_generation is not None else self._active_generation
             )
             if self.state != UpdateState.CHECKING:
                 self.state = UpdateState.CHECKING
@@ -359,10 +359,10 @@ class AppUpdater:
         """Signals waiting threads to cancel pending update checks."""
         state_changed = False
         with self._lock:
-            self._cancel_event.set()
-            for ev in self._active_cancel_events:
-                ev.set()
-            self._generation += 1
+            self._cancelled = True
+            if self._active_cancel_event is not None:
+                self._active_cancel_event.set()
+            self._active_generation += 1
             if self.state == UpdateState.CHECKING:
                 self.state = UpdateState.IDLE
                 state_changed = True
@@ -415,11 +415,12 @@ class AppUpdater:
             finally:
                 current = threading.current_thread()
                 with self._lock:
-                    self._active_cancel_events.discard(gen_cancel_event)
+                    if self._active_cancel_event is gen_cancel_event:
+                        self._active_cancel_event = None
                     self._active_threads.discard(current)
                     if (
-                        self._generation == expected_gen
-                        and (self._cancel_event.is_set() or gen_cancel_event.is_set())
+                        self._active_generation == expected_gen
+                        and gen_cancel_event.is_set()
                         and self.state == UpdateState.CHECKING
                     ):
                         self.state = UpdateState.IDLE
@@ -428,11 +429,11 @@ class AppUpdater:
             if self.state == UpdateState.CHECKING:
                 return
             self.state = UpdateState.CHECKING
-            self._cancel_event.clear()
-            self._generation += 1
-            expected_gen = self._generation
+            self._cancelled = False
+            self._active_generation += 1
+            expected_gen = self._active_generation
             gen_cancel_event = threading.Event()
-            self._active_cancel_events.add(gen_cancel_event)
+            self._active_cancel_event = gen_cancel_event
             t = threading.Thread(
                 target=_worker,
                 args=(expected_gen, gen_cancel_event),

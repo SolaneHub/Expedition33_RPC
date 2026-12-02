@@ -15,6 +15,7 @@ import expedition33_rpc.core.startup as startup
 import expedition33_rpc.integrations.bridge_installer as bridge_installer_module
 from expedition33_rpc.core.presence import build_presence_payload
 from expedition33_rpc.core.settings import SettingsService
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import GameDetector, GameState
 from expedition33_rpc.detection.save_reader import SaveFileReader
 from expedition33_rpc.integrations.discord_rpc import DiscordRPCManager
@@ -127,6 +128,10 @@ class AppOrchestrator:
             detector
             if detector is not None
             else GameDetector(
+                bridge_provider=BridgeStateProvider(
+                    epoch_provider=self.epoch_provider,
+                    monotonic_provider=self.monotonic_provider,
+                ),
                 save_reader=SaveFileReader(),
                 monotonic_provider=self.monotonic_provider,
                 epoch_provider=self.epoch_provider,

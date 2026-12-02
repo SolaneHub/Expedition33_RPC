@@ -1084,12 +1084,13 @@ def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
 
             # Newer state arrives and commits while Thread A is paused outside _menu_lock
             bridge.installed = True
+            orchestrator.current_state = new_state
             app.on_orchestrator_state_change(new_state, anti_spoiler=False)
 
             assert app._applied_menu_seq == 2
             assert app._last_menu_state is not None
-            assert app._last_menu_state[2] == "Flying Waters"
-            assert app._last_menu_state[12] is True
+            assert app._last_menu_state.game_state.zone_name == "Flying Waters"
+            assert app._last_menu_state.bridge_installed is True
             expected_title = format_tray_title(new_state, anti_spoiler=False)
             assert mock_icon.title == expected_title
         finally:
@@ -1099,8 +1100,8 @@ def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
     assert not thread_a_errors
     assert app._applied_menu_seq == 2
     assert app._last_menu_state is not None
-    assert app._last_menu_state[2] == "Flying Waters"
-    assert app._last_menu_state[12] is True
+    assert app._last_menu_state.game_state.zone_name == "Flying Waters"
+    assert app._last_menu_state.bridge_installed is True
     assert mock_icon.title == expected_title
     assert mock_icon.update_menu.call_count == 1
     assert len(lock_held_during_probe) >= 2

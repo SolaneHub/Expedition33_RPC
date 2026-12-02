@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from expedition33_rpc.detection.detector import BridgeStateProvider
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 
 
 @pytest.mark.integration

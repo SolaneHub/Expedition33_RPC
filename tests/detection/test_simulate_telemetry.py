@@ -12,7 +12,8 @@ import pytest
 from tools.simulate_telemetry import SCENARIOS, main, play_scenario, write_telemetry
 
 from expedition33_rpc.core.orchestrator import AppOrchestrator
-from expedition33_rpc.detection.detector import BridgeStateProvider, GameDetector
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
+from expedition33_rpc.detection.detector import GameDetector
 
 
 @pytest.mark.unit

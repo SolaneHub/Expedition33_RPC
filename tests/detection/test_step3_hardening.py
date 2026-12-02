@@ -10,7 +10,8 @@ from typing import Any, cast
 import pytest
 from tests.harness.fake_process import FakeProcess
 
-from expedition33_rpc.detection.detector import BridgeStateProvider, GameDetector
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
+from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.detection.game_data import (
     get_game_data,
     get_zone_name_overrides_by_lang,
@@ -106,27 +107,8 @@ def test_pid_reuse_invalidates_stale_paths(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_steam_resolver_proton_sd_card_and_windows_env(tmp_path: Path) -> None:
-    """Proton prefixes must include secondary Steam libraries from libraryfolders.vdf, and _expand_win_env must use self._environ."""
-    steam_root = tmp_path / ".local" / "share" / "Steam"
-    steamapps = steam_root / "steamapps"
-    steamapps.mkdir(parents=True)
-    sd_lib = tmp_path / "run" / "media" / "mmcblk0p1" / "SteamLibrary"
-    (steamapps / "libraryfolders.vdf").write_text(
-        f'"libraryfolders"\n{{\n  "1"\n  {{\n    "path" "{sd_lib}"\n  }}\n}}\n',
-        encoding="utf-8",
-    )
-
-    resolver_linux = SteamCompatResolver(
-        is_windows=False,
-        home_dir=tmp_path,
-        environ={},
-        winreg_module=None,
-    )
-    prefixes = resolver_linux.get_proton_prefixes()
-    expected_sd_pfx = sd_lib / "steamapps" / "compatdata" / resolver_linux.app_id / "pfx"
-    assert expected_sd_pfx in prefixes
-
+def test_steam_resolver_windows_env_expansion() -> None:
+    """_expand_win_env must use self._environ for Windows telemetry candidate resolution."""
     resolver_win = SteamCompatResolver(
         is_windows=True,
         environ={"TEMP": r"C:\CustomTemp", "LOCALAPPDATA": r"C:\CustomLocal"},

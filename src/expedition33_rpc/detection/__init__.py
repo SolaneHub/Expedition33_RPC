@@ -1,7 +1,7 @@
 """Game detection, timer state machine, and domain data."""
 
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import (
-    BridgeStateProvider,
     GameDetector,
     GameState,
 )
