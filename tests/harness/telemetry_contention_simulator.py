@@ -69,7 +69,8 @@ class TelemetryContentionSimulator:
             return original_fn(path)
 
         with patch(
-            "expedition33_rpc.detection.detector._read_file_shared_text", side_effect=mock_read
+            "expedition33_rpc.detection.bridge_provider._read_file_shared_text",
+            side_effect=mock_read,
         ):
             yield
 

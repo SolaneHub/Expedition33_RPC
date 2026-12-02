@@ -185,12 +185,27 @@ def test_steam_resolver_permission_error_handling(tmp_path: Path) -> None:
 
 
 def test_steam_resolver_windows_environ_purity(tmp_path: Path) -> None:
-    """Verifies self._environ isolation and purity on simulated Windows."""
-    injected_env = {"LOCALAPPDATA": str(tmp_path / "LocalAppData")}
+    """Verifies injected environ isolation on simulated Windows without reading os.environ."""
+    local_app_data = str(tmp_path / "LocalAppData")
     resolver = SteamCompatResolver(
         is_windows=True,
-        environ=injected_env,
+        environ={"LOCALAPPDATA": local_app_data},
         winreg_module=None,
     )
-    assert resolver._environ == injected_env
-    assert resolver._environ["LOCALAPPDATA"] == str(tmp_path / "LocalAppData")
+    candidates = resolver.resolve_telemetry_candidates()
+    assert candidates == [
+        r"%TEMP%\expedition33_status.json",
+        rf"{local_app_data}\Sandfall\rpc_status.json",
+    ]
+
+
+def test_steam_resolver_windows_env_expansion() -> None:
+    """Windows telemetry candidate resolution expands injected TEMP and LOCALAPPDATA."""
+    resolver_win = SteamCompatResolver(
+        is_windows=True,
+        environ={"TEMP": r"C:\CustomTemp", "LOCALAPPDATA": r"C:\CustomLocal"},
+        winreg_module=None,
+    )
+    candidates = resolver_win.resolve_telemetry_candidates()
+    assert r"C:\CustomTemp\expedition33_status.json" in candidates
+    assert r"C:\CustomLocal\Sandfall\rpc_status.json" in candidates

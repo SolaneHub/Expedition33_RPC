@@ -336,7 +336,7 @@ def test_yagni_contract_no_party_id_or_size() -> None:
 
 
 def test_anti_busy_spin_no_sleep_zero() -> None:
-    """Scansiona l'intero albero src/expedition33_rpc/ e asserisce che non vi siano chiamate a time.sleep(0)."""
+    """Scan the entire src/expedition33_rpc/ tree and assert there are no time.sleep(0) calls."""
     violations: list[str] = []
     py_files = list(SRC_DIR.rglob("*.py"))
     assert py_files, "No python files found in src/expedition33_rpc"

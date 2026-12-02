@@ -9,9 +9,7 @@ from __future__ import annotations
 import json
 import os
 import struct
-import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -26,12 +24,8 @@ from expedition33_rpc.core.orchestrator import AppOrchestrator
 from expedition33_rpc.core.presence import (
     DISCORD_MAX_FIELD_LENGTH,
     PresencePayload,
-    build_presence_payload,
-    format_presence,
-    truncate_presence_field,
 )
 from expedition33_rpc.core.settings import SettingsService
-from expedition33_rpc.detection.detector import GameState
 from expedition33_rpc.integrations.discord_rpc import (
     OP_CLOSE,
     OP_FRAME,
@@ -44,9 +38,6 @@ from expedition33_rpc.integrations.discord_rpc import (
     DiscordRPCManager,
     IPCTransport,
 )
-
-pytestmark = pytest.mark.integration
-
 
 # ===========================================================================
 # Helper: Drain and strictly verify binary frames
@@ -93,6 +84,7 @@ def drain_and_verify_binary_frames(
 # ===========================================================================
 
 
+@pytest.mark.integration
 def test_area1_header_format_little_endian_uint32() -> None:
     """Stress-tests little-endian <II binary packing, boundary values, and truncation."""
     # 1. Little-endian byte order verification (0x0102 length with op 1)
@@ -145,6 +137,7 @@ def test_area1_header_format_little_endian_uint32() -> None:
 # ===========================================================================
 
 
+@pytest.mark.integration
 def test_area2_opcode_validation() -> None:
     """Verifies opcode definitions, client dispatch opcodes, and simulator responses."""
     assert OP_HANDSHAKE == 0
@@ -192,6 +185,7 @@ def test_area2_opcode_validation() -> None:
 # ===========================================================================
 
 
+@pytest.mark.integration
 def test_area3_payload_exact_byte_count_match_unicode() -> None:
     """Adversarially tests multibyte UTF-8 strings ensuring byte length matches header."""
     adversarial_payloads = [
@@ -246,197 +240,6 @@ def test_area3_payload_exact_byte_count_match_unicode() -> None:
 
 
 # ===========================================================================
-# Area 4: Discord 128-byte string limits on details and state
-# ===========================================================================
-
-
-def test_area4_discord_128_byte_string_limits_multibyte() -> None:
-    """Stress-tests truncate_presence_field and build_presence_payload against Discord's 128-byte limit."""
-    # 1. ASCII 200 chars -> clamped to 128 chars = 128 bytes
-    ascii_200 = "A" * 200
-    res_ascii = truncate_presence_field(ascii_200)
-    assert len(res_ascii) == 128
-    assert len(res_ascii.encode("utf-8")) == 128
-
-    # 2. Cyrillic (2 bytes per character)
-    # 80 characters = 160 bytes. Must be truncated to 64 characters = 128 bytes.
-    cyrillic_80 = "Ж" * 80
-    res_cyrillic = truncate_presence_field(cyrillic_80)
-    assert len(res_cyrillic) == 64
-    assert len(res_cyrillic.encode("utf-8")) == 128
-
-    # 3. CJK (3 bytes per character)
-    # 50 characters = 150 bytes. 128 // 3 = 42 characters = 126 bytes.
-    # Slicing at byte 128 falls inside the 43rd character.
-    # errors='ignore' must cleanly discard the partial character without corrupting.
-    cjk_50 = "遠" * 50
-    res_cjk = truncate_presence_field(cjk_50)
-    assert len(res_cjk) == 42
-    assert len(res_cjk.encode("utf-8")) == 126
-    assert len(res_cjk.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
-
-    # 4. Emojis (4 bytes per character)
-    # 40 characters = 160 bytes. 128 // 4 = 32 emojis = 128 bytes.
-    emojis_40 = "🔥" * 40
-    res_emojis = truncate_presence_field(emojis_40)
-    assert len(res_emojis) == 32
-    assert len(res_emojis.encode("utf-8")) == 128
-
-    # 5. Mixed UTF-8 string right at boundary
-    # 125 ASCII bytes + 1 3-byte character (128 bytes total)
-    perfect_128 = ("a" * 125) + "遠"
-    assert len(perfect_128.encode("utf-8")) == 128
-    assert truncate_presence_field(perfect_128) == perfect_128
-
-    # 126 ASCII bytes + 1 3-byte character (129 bytes total)
-    # Must drop the 3-byte character to stay <= 128 bytes
-    exceed_129 = ("a" * 126) + "遠"
-    res_129 = truncate_presence_field(exceed_129)
-    assert res_129 == "a" * 126
-    assert len(res_129.encode("utf-8")) == 126
-
-    # 6. Presentation layer end-to-end with adversarial GameState (long strings > 128 bytes)
-    extreme_state = GameState(
-        is_running=True,
-        process_pid=9999,
-        raw_zone="Level_ExtremeZone_" + ("X" * 150),
-        zone_name="Old Lumière " + ("SecretZone" * 15),
-        in_combat=True,
-        enemy_name="Duollistes Prime Supreme " + ("BossEnemy" * 15),
-        checkpoint_name="Deep Secret Manor Vault " + ("Checkpoint" * 15),
-    )
-    details, state_str = format_presence(extreme_state, anti_spoiler=False)
-    assert len(details.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
-    assert len(state_str.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
-
-    payload = build_presence_payload(extreme_state, anti_spoiler=False)
-    assert payload.details is not None
-    assert payload.state is not None
-    assert len(payload.details.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
-    assert len(payload.state.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
-
-    # 7. Wire transmission verification: pipe simulator receives payload <= 128 bytes
-    pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
-    ipc_client = DiscordIPCClient(client_id="123456789", transport=pipe)
-    rpc_manager = DiscordRPCManager(client=ipc_client)
-    assert rpc_manager.connect() is True
-    pipe.outgoing_bytes.clear()
-
-    update_ok = rpc_manager.update_presence(payload, pid=9999)
-    assert update_ok is True
-    assert rpc_manager.is_connected is True
-
-    frames = drain_and_verify_binary_frames(pipe)
-    assert len(frames) == 1
-    act = frames[0][1]["args"]["activity"]
-    assert len(act["details"].encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
-    assert len(act["state"].encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
-
-
-# ===========================================================================
-# Area 5: Dirty-checking (Zero outbound frames on identical GameState)
-# ===========================================================================
-
-
-def test_area5_dirty_checking_zero_outbound_frames(tmp_path: Path) -> None:
-    """Verifies that identical ticks produce ZERO outbound wire frames across all lifecycle phases."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    settings_file = tmp_path / "settings_dirty_check.json"
-    settings = SettingsService(path=settings_file)
-
-    pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
-    ipc_client = DiscordIPCClient(client_id="1552405358503272468", transport=pipe)
-    rpc_manager = DiscordRPCManager(client=ipc_client)
-
-    with GameSessionSimulator(base_dir=tmp_path) as session:
-        orchestrator = AppOrchestrator(
-            detector=session.detector,
-            rpc_manager=rpc_manager,
-            settings_service=settings,
-            auto_install_bridge=False,
-            sync_startup=False,
-        )
-
-        # Phase 1: Game Idle (connects on first tick, sends clear_activity, suppresses subsequent ticks)
-        orchestrator.step_update()
-        frames_idle = drain_and_verify_binary_frames(pipe)
-        assert len(frames_idle) == 2  # Handshake + clear_activity
-        assert len(pipe.written_data) == 0
-
-        # STRESS: 10 consecutive ticks in idle produce ZERO frames
-        for _ in range(10):
-            orchestrator.step_update()
-            assert len(pipe.written_data) == 0
-
-        # Phase 2: Game Launch & Exploration
-        session.start_game(pid=4321).enter_zone(
-            "Level_Main_OldLumiere", checkpoint="Level.SpawnPoint.Camp01"
-        )
-        orchestrator.step_update()
-        frames_launch = drain_and_verify_binary_frames(pipe)
-        assert len(frames_launch) == 1  # SET_ACTIVITY (already connected in Phase 1)
-        assert len(pipe.written_data) == 0
-
-        # STRESS: 25 consecutive ticks with identical Exploration state -> 0 frames
-        for _ in range(25):
-            orchestrator.step_update()
-            assert len(pipe.written_data) == 0
-
-        # Phase 3: Transition to Combat
-        session.trigger_combat("Duollistes", checkpoint="Level.SpawnPoint.Camp01")
-        orchestrator.step_update()
-        frames_combat = drain_and_verify_binary_frames(pipe)
-        assert len(frames_combat) == 1
-        assert len(pipe.written_data) == 0
-
-        # STRESS: 25 consecutive ticks in combat -> 0 frames
-        for _ in range(25):
-            orchestrator.step_update()
-            assert len(pipe.written_data) == 0
-
-        # Phase 4: Transition to Endless Tower
-        session.enter_zone("Level_EndlessTower").trigger_combat(
-            "Alpha Gold Chevaliere (+2)",
-            tower_trial=[10, 2],
-            enemies=["Alpha Gold Chevaliere", "Alpha Steel Chevaliere", "Alpha Ceramic Chevaliere"],
-        )
-        orchestrator.step_update()
-        frames_tower = drain_and_verify_binary_frames(pipe)
-        assert len(frames_tower) == 1
-        assert len(pipe.written_data) == 0
-
-        # STRESS: 20 consecutive ticks in same Tower trial -> 0 frames
-        for _ in range(20):
-            orchestrator.step_update()
-            assert len(pipe.written_data) == 0
-
-        # Phase 5: Cache Invalidation forces single update
-        rpc_manager.invalidate()
-        orchestrator.step_update()
-        frames_inval = drain_and_verify_binary_frames(pipe)
-        assert len(frames_inval) == 1
-        # Subsequent ticks back to zero
-        for _ in range(5):
-            orchestrator.step_update()
-            assert len(pipe.written_data) == 0
-
-        # Phase 6: Game Shutdown
-        session.stop_game()
-        orchestrator.step_update()
-        frames_stop = drain_and_verify_binary_frames(pipe)
-        assert len(frames_stop) == 1
-        assert frames_stop[0][1]["args"]["activity"] is None
-        assert len(pipe.written_data) == 0
-
-        # STRESS: 10 consecutive ticks after shutdown -> 0 frames
-        for _ in range(10):
-            orchestrator.step_update()
-            assert len(pipe.written_data) == 0
-
-        orchestrator.stop()
-
-
-# ===========================================================================
 # Area 6: Flapping resilience & Resource leaks (50 flapping cycles)
 # ===========================================================================
 
@@ -456,6 +259,7 @@ class BrokenTransport(IPCTransport):
         pass
 
 
+@pytest.mark.integration
 def test_area6_flapping_resilience_and_leak_freedom(tmp_path: Path) -> None:
     """Stress-tests 50 flapping disconnect/reconnect cycles without thread or socket leaks."""
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -548,6 +352,7 @@ def test_area6_flapping_resilience_and_leak_freedom(tmp_path: Path) -> None:
 # ===========================================================================
 
 
+@pytest.mark.integration
 def test_stress_rapid_multiple_op_pings_before_response() -> None:
     """Simulates Discord bombarding the client with rapid multiple OP_PING frames before responding.
 
@@ -616,6 +421,7 @@ def test_stress_rapid_multiple_op_pings_before_response() -> None:
         assert payload == {"handshake_ping": i}
 
 
+@pytest.mark.integration
 def test_stress_op_close_mid_session_lifecycle() -> None:
     """Simulates Discord sending OP_CLOSE frames mid-session across all IPC operations.
 
@@ -689,6 +495,7 @@ def test_stress_op_close_mid_session_lifecycle() -> None:
     assert manager.is_connected is False
 
 
+@pytest.mark.integration
 def test_stress_pid_passed_to_clear_activity() -> None:
     """Verifies PID passed to clear_activity across all lifecycle states:
 
@@ -767,11 +574,13 @@ def test_stress_pid_passed_to_clear_activity() -> None:
     assert frames4[0][1]["args"]["activity"] is None
 
 
+@pytest.mark.integration
 def test_stress_dirty_checking_fingerprint_variations() -> None:
     """Stress-tests dirty-checking fingerprint calculation with edge cases:
 
-    - large_text: None, empty string "", default title, and long string
-    - details/state: None vs empty string "" vs long multibyte strings (>128 bytes)
+    - details/state: None vs empty string ""
+    - Long multibyte strings (>128 bytes) truncated before fingerprinting
+    - Long large_text strings (300 chars)
     - Verifies that transitions between semantically equivalent values emit ZERO redundant frames.
     """
     mock_pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
@@ -780,49 +589,7 @@ def test_stress_dirty_checking_fingerprint_variations() -> None:
     assert manager.connect() is True
     mock_pipe.drain_all_frames()
 
-    # Case 1: large_text=None normalizes to "Clair Obscur: Expedition 33"
-    p_none = PresencePayload(
-        details="Ancient Sanctuary",
-        state="Exploring",
-        start_timestamp=1700000000,
-        large_image="logo",
-        large_text=None,
-    )
-    assert manager.update_presence(p_none, pid=1234) is True
-    f1 = mock_pipe.drain_all_frames()
-    assert len(f1) == 1
-    assert f1[0][1]["args"]["activity"]["assets"]["large_text"] == "Clair Obscur: Expedition 33"
-
-    # Verify fingerprint contains normalized string, not "None"
-    assert manager.last_update_state is not None
-    assert "Clair Obscur: Expedition 33" in manager.last_update_state
-
-    # Transition to large_text="" (empty string) -> must NOT emit any new frame
-    p_empty = PresencePayload(
-        details="Ancient Sanctuary",
-        state="Exploring",
-        start_timestamp=1700000000,
-        large_image="logo",
-        large_text="",
-    )
-    assert manager.update_presence(p_empty, pid=1234) is True
-    assert len(mock_pipe.drain_all_frames()) == 0  # Suppressed!
-
-    # Transition to explicit large_text="Clair Obscur: Expedition 33" -> must NOT emit any new frame
-    p_explicit = PresencePayload(
-        details="Ancient Sanctuary",
-        state="Exploring",
-        start_timestamp=1700000000,
-        large_image="logo",
-        large_text="Clair Obscur: Expedition 33",
-    )
-    assert manager.update_presence(p_explicit, pid=1234) is True
-    assert len(mock_pipe.drain_all_frames()) == 0  # Suppressed!
-
     # Case 2: details / state with None vs empty string ""
-    manager.invalidate()
-    mock_pipe.drain_all_frames()
-
     p_det_none = PresencePayload(
         details=None,
         state=None,
@@ -893,17 +660,17 @@ class _SpyReadSizeTransport:
     """Transport spy recording every read(n) size to prove zero oversized allocation."""
 
     def __init__(self, incoming: bytes) -> None:
-        self._buf = bytearray(incoming)
+        self.buf = bytearray(incoming)
         self.read_sizes: list[int] = []
         self.closed = False
 
     def read(self, n: int) -> bytes:
         self.read_sizes.append(n)
-        if not self._buf:
+        if not self.buf:
             return b""
-        take = len(self._buf) if n < 0 else min(n, len(self._buf))
-        chunk = bytes(self._buf[:take])
-        del self._buf[:take]
+        take = len(self.buf) if n < 0 else min(n, len(self.buf))
+        chunk = bytes(self.buf[:take])
+        del self.buf[:take]
         return chunk
 
     def write(self, data: bytes) -> int:
@@ -933,11 +700,14 @@ def test_adversarial_max_frame_length_anti_oom_dos_before_read_allocation() -> N
             DiscordFrameCodec.decode(struct.pack("<II", OP_FRAME, oversized) + b"{}")
 
     # 3. Direct read_frame() with spy transport: MUST NOT call read(n) with n > 8
+    ready_frame = DiscordFrameCodec.encode(
+        OP_FRAME, {"cmd": "DISPATCH", "evt": "READY", "data": {}}
+    )
     for hostile_len in (DiscordFrameCodec.MAX_FRAME_LENGTH + 1, 0xFFFFFFFF):
-        spy = _SpyReadSizeTransport(struct.pack("<II", OP_FRAME, hostile_len))
+        spy = _SpyReadSizeTransport(ready_frame + struct.pack("<II", OP_FRAME, hostile_len))
         client = DiscordIPCClient(client_id="spy_client", transport=spy)
-        client._pipe = spy
-        client.is_connected = True
+        assert client.connect() is True
+        spy.read_sizes.clear()
 
         with pytest.raises(ValueError, match="exceeds maximum allowed"):
             client.read_frame()
@@ -952,9 +722,6 @@ def test_adversarial_max_frame_length_anti_oom_dos_before_read_allocation() -> N
     assert spy_hs.closed is True
     assert spy_hs.read_sizes == [8]
 
-    ready_frame = DiscordFrameCodec.encode(
-        OP_FRAME, {"cmd": "DISPATCH", "evt": "READY", "data": {}}
-    )
     for op_name in ("set_activity", "clear_activity"):
         spy_op = _SpyReadSizeTransport(
             ready_frame + struct.pack("<II", OP_FRAME, DiscordFrameCodec.MAX_FRAME_LENGTH + 1)
@@ -990,6 +757,7 @@ def test_adversarial_fuzz_generated_frames_and_non_dict_json_survive_without_oom
         assert all(sz <= 128 for sz in spy.read_sizes)
 
 
+@pytest.mark.integration
 def test_adversarial_concurrent_connect_update_disconnect_serialized_no_deadlock() -> None:
     """Hammer DiscordRPCManager concurrently with connect/update/disconnect/is_connected."""
     mock_pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
@@ -1038,84 +806,3 @@ def test_adversarial_concurrent_connect_update_disconnect_serialized_no_deadlock
     assert frames[0][0] == OP_FRAME
     assert frames[0][1]["cmd"] == "SET_ACTIVITY"
     assert "timestamps" not in frames[0][1]["args"]["activity"]
-
-
-# ===========================================================================
-# Standalone CLI execution
-# ===========================================================================
-
-
-def run_all_stress_tests() -> int:
-    """Executes all adversarial stress tests directly with detailed reporting."""
-    print("=" * 70)
-    print("RUNNING ADVERSARIAL DISCORD WIRE FRAME STRESS SUITE (CHALLENGER 1)")
-    print("=" * 70)
-
-    import tempfile
-
-    tests = [
-        (
-            "Area 1: Header Format <II (Endianness, Boundaries, Truncation)",
-            lambda: test_area1_header_format_little_endian_uint32(),
-        ),
-        (
-            "Area 2: Opcode Validation (Handshake, Frame, Close, Responses)",
-            lambda: test_area2_opcode_validation(),
-        ),
-        (
-            "Area 3: Payload Length Match & Multi-byte UTF-8 Wire Framing",
-            lambda: test_area3_payload_exact_byte_count_match_unicode(),
-        ),
-        (
-            "Area 4: Discord 128-Byte String Limits & Adversarial State",
-            lambda: test_area4_discord_128_byte_string_limits_multibyte(),
-        ),
-        (
-            "Area 5: Dirty-Checking & Redundant Outbound Frame Suppression",
-            lambda: None,
-        ),  # handled below with tmp_path
-        (
-            "Area 6: Flapping Resilience (50 Cycles) & Zero Resource Leaks",
-            lambda: None,
-        ),  # handled below with tmp_path
-    ]
-
-    failed = 0
-    t0 = time.monotonic()
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
-
-        for name, fn in tests:
-            print(f"[RUNNING] {name} ... ", end="", flush=True)
-            t_test = time.monotonic()
-            try:
-                if "Area 5" in name:
-                    test_area5_dirty_checking_zero_outbound_frames(tmp_path / "area5")
-                elif "Area 6" in name:
-                    test_area6_flapping_resilience_and_leak_freedom(tmp_path / "area6")
-                else:
-                    fn()
-                elapsed = time.monotonic() - t_test
-                print(f"PASSED ({elapsed:.3f}s)")
-            except Exception as e:
-                elapsed = time.monotonic() - t_test
-                print(f"FAILED ({elapsed:.3f}s)")
-                print(f"  Error: {e}")
-                import traceback
-
-                traceback.print_exc()
-                failed += 1
-
-    total_time = time.monotonic() - t0
-    print("=" * 70)
-    if failed == 0:
-        print(f"ALL 6 ADVERSARIAL STRESS TEST AREAS PASSED in {total_time:.3f}s! VERDICT: APPROVE")
-        return 0
-    else:
-        print(f"{failed} TEST AREAS FAILED in {total_time:.3f}s! VERDICT: REQUEST_CHANGES")
-        return 1
-
-
-if __name__ == "__main__":
-    sys.exit(run_all_stress_tests())

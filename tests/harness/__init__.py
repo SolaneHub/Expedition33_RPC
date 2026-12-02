@@ -34,7 +34,7 @@ from tests.harness.game_session import (
 from tests.harness.orchestrator_chaos_harness import OrchestratorChaosHarness
 from tests.harness.save_builder import SaveFileBuilder
 from tests.harness.telemetry_contention_simulator import TelemetryContentionSimulator
-from tests.harness.tray_harness import HeadlessTrayHarness
+from tests.harness.tray_harness import FakeTrayIcon, HeadlessTrayHarness
 
 __all__ = [
     "SCENARIOS",
@@ -48,6 +48,7 @@ __all__ = [
     "FakeHttpResponse",
     "FakeProcess",
     "FakeStartupService",
+    "FakeTrayIcon",
     "FakeUpdater",
     "FakeWinreg",
     "FakeWinregKey",

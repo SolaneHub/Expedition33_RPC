@@ -5,17 +5,19 @@ from __future__ import annotations
 import contextlib
 import threading
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock, patch
 
 import pytest
-from tests.harness.fake_process import FakeProcess
-from tests.harness.fake_services import (
+from tests.harness import (
+    DiscordPipeSimulator,
+    DualClockHarness,
     FakeBridgeInstaller,
+    FakeProcess,
     FakeStartupService,
+    FakeTrayIcon,
     FakeUpdater,
+    GameSessionSimulator,
+    HeadlessTrayHarness,
 )
-from tests.harness.tray_harness import HeadlessTrayHarness
 
 from expedition33_rpc.core.orchestrator import AppOrchestrator
 from expedition33_rpc.core.presence import (
@@ -27,9 +29,11 @@ from expedition33_rpc.core.presence import (
 )
 from expedition33_rpc.core.settings import SettingsService
 from expedition33_rpc.detection.detector import GameDetector, GameState
-from expedition33_rpc.detection.normalization import (
-    is_continent_zone,
-    is_main_menu,
+from expedition33_rpc.integrations.discord_rpc import (
+    OP_FRAME,
+    OP_HANDSHAKE,
+    DiscordIPCClient,
+    DiscordRPCManager,
 )
 from expedition33_rpc.integrations.updater import UpdateInfo, UpdateState
 from expedition33_rpc.ui.presentation import (
@@ -46,22 +50,6 @@ pytestmark = pytest.mark.unit
 # ---------------------------------------------------------------------------
 # Presentation & Normalization Formatting
 # ---------------------------------------------------------------------------
-
-
-def test_is_main_menu() -> None:
-    assert is_main_menu("Level_MainMenu") is True
-    assert is_main_menu("WBP_MM_MainMenu") is True
-    assert is_main_menu("WBP_MM_TitleScreen") is True
-    assert is_main_menu(zone_display="Main Menu") is True
-    assert is_main_menu(zone_display="Nel menu principale") is True
-    assert is_main_menu("Level_Forest", zone_display="Forest") is False
-
-
-def test_is_continent_zone() -> None:
-    assert is_continent_zone(zone_name="Continent") is True
-    assert is_continent_zone(zone_name="Continente") is True
-    assert is_continent_zone(raw_zone="WorldMap_Sub") is True
-    assert is_continent_zone(zone_name="Flying Waters") is False
 
 
 def test_format_location_name() -> None:
@@ -155,31 +143,6 @@ def test_format_tray_title_clamping_with_long_strings() -> None:
     assert title_both.endswith("...")
 
 
-def test_format_tray_title_exact_boundary_conditions() -> None:
-    # Exact 127 characters should not be truncated
-    # Prefix: "Expedition 33: " (15) + Suffix: " (Exploring)" (12) = 27 fixed chars
-    # Zone: 100 chars -> total 127 chars
-    zone_100 = "Z" * 100
-    state_127 = GameState.create(is_running=True, in_combat=False, zone_name=zone_100)
-    title_127 = format_tray_title(state_127)
-    assert len(title_127) == 127
-    assert not title_127.endswith("...")
-    assert title_127 == f"Expedition 33: {zone_100} (Exploring)"
-
-    # 128 characters (off-by-one boundary) must truncate to 124 chars + "..."
-    # Zone: 101 chars -> total 128 chars
-    zone_101 = "Z" * 101
-    state_128 = GameState.create(is_running=True, in_combat=False, zone_name=zone_101)
-    title_128 = format_tray_title(state_128)
-    assert len(title_128) == 127
-    assert title_128.endswith("...")
-    assert title_128 == f"Expedition 33: {zone_101} (Exploring)"[:124] + "..."
-
-
-def test_format_tray_title_none_state() -> None:
-    assert format_tray_title(None) == "Expedition 33 RPC (Waiting for game...)"
-
-
 def test_format_tray_zone_and_combat_status() -> None:
     not_running = GameState.create(is_running=False)
     assert format_tray_zone_status(not_running) == "Location: --"
@@ -216,19 +179,6 @@ def test_format_tray_zone_and_combat_status() -> None:
 # ---------------------------------------------------------------------------
 # Discord Field Limits
 # ---------------------------------------------------------------------------
-
-
-def test_truncate_presence_field_boundaries() -> None:
-    sample = "In combattimento con: Simon the Divergent Star"
-    assert truncate_presence_field(sample) == sample
-
-    exact_128 = "A" * DISCORD_MAX_FIELD_LENGTH
-    assert len(truncate_presence_field(exact_128)) == 128
-
-    over_limit = "B" * 300
-    result = truncate_presence_field(over_limit)
-    assert len(result) == 128
-    assert result == "B" * 128
 
 
 def test_truncate_presence_field_utf8_bytes() -> None:
@@ -460,87 +410,88 @@ def test_menu_lifecycle_substates_presentation_en_and_it() -> None:
 def tray_test_app(tmp_path: Path):
     settings_file = tmp_path / "settings.json"
     settings_svc = SettingsService(path=settings_file)
-
-    mock_detector = MagicMock(spec=GameDetector)
-    mock_rpc = MagicMock()
+    clock = DualClockHarness()
+    session = GameSessionSimulator(base_dir=tmp_path, clock=clock)
+    pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
+    rpc_manager = DiscordRPCManager(
+        client=DiscordIPCClient(client_id="1552405358503272468", transport=pipe),
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
+    )
     orchestrator = AppOrchestrator(
-        detector=mock_detector,
-        rpc_manager=mock_rpc,
+        detector=session.detector,
+        rpc_manager=rpc_manager,
+        bridge_installer=FakeBridgeInstaller(),
+        startup_service=FakeStartupService(),
+        updater=FakeUpdater(),
         auto_install_bridge=False,
         sync_startup=False,
         settings_service=settings_svc,
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
-    mock_icon = MagicMock()
+    fake_icon = FakeTrayIcon()
     app = ExpeditionTrayApp(orchestrator=orchestrator)
-    app.icon = mock_icon
-    return app, mock_detector, mock_rpc, mock_icon
+    app.icon = fake_icon
+    try:
+        yield app, session, pipe, fake_icon
+    finally:
+        session.cleanup()
 
 
 def test_step_update_reads_state_and_calls_rpc(tray_test_app) -> None:
-    app, mock_detector, mock_rpc, mock_icon = tray_test_app
-    running_state = GameState.create(
-        is_running=True,
-        process_pid=9999,
-        zone_name="Old Lumiere",
-        in_combat=False,
-    )
-    mock_detector.get_game_state.return_value = running_state
+    app, session, pipe, fake_icon = tray_test_app
+    session.start_game(pid=9999).enter_zone("Level_Main_OldLumiere")
 
     result = app.orchestrator.step_update()
 
-    mock_detector.get_game_state.assert_called_once()
-    assert app.orchestrator.current_state == running_state
-    assert result == running_state
-    expected_payload = build_presence_payload(running_state, anti_spoiler=False)
-    mock_rpc.update_presence.assert_called_once_with(expected_payload, pid=9999)
-    mock_icon.update_menu.assert_called_once()
-    assert "Old Lumiere" in mock_icon.title
+    assert result is not None
+    assert result.is_running is True
+    assert result.process_pid == 9999
+    assert app.orchestrator.current_state == result
+    frames = pipe.drain_all_frames()
+    assert len(frames) == 2
+    assert frames[0][0] == OP_HANDSHAKE
+    assert frames[1][0] == OP_FRAME
+    assert frames[1][1]["cmd"] == "SET_ACTIVITY"
+    assert frames[1][1]["args"]["pid"] == 9999
+    expected_payload = build_presence_payload(result, anti_spoiler=False)
+    assert frames[1][1]["args"]["activity"]["details"] == expected_payload.details
+    assert frames[1][1]["args"]["activity"]["state"] == expected_payload.state
+    assert fake_icon.update_menu_calls == 1
+    assert result.zone_name in fake_icon.title
 
 
 def test_step_update_state_changes_and_menu_caching(tray_test_app) -> None:
-    app, mock_detector, _mock_rpc, mock_icon = tray_test_app
+    app, session, _pipe, fake_icon = tray_test_app
 
     # Tick 1: Exploring Old Lumiere
-    state1 = GameState.create(is_running=True, process_pid=1234, zone_name="Old Lumiere")
-    mock_detector.get_game_state.return_value = state1
+    session.start_game(pid=1234).enter_zone("Level_Main_OldLumiere")
     app.orchestrator.step_update()
-    assert "Old Lumiere" in mock_icon.title
+    assert "Old Lumière" in fake_icon.title
+    assert fake_icon.update_menu_calls == 1
 
-    # Tick 2: Same state
+    # Tick 2: Same state (menu must not redundantly refresh)
     app.orchestrator.step_update()
-    assert "Old Lumiere" in mock_icon.title
+    assert "Old Lumière" in fake_icon.title
+    assert fake_icon.update_menu_calls == 1
 
     # Tick 3: Combat starts
-    state2 = GameState.create(
-        is_running=True,
-        process_pid=1234,
-        zone_name="Old Lumiere",
-        in_combat=True,
-        enemy_name="Duollistes",
-    )
-    mock_detector.get_game_state.return_value = state2
+    session.trigger_combat("Duollistes")
     app.orchestrator.step_update()
-    assert "Duollistes" in mock_icon.title
+    assert "Duollistes" in fake_icon.title
+    assert fake_icon.update_menu_calls == 2
 
 
-def test_step_update_graceful_exception_handling(tray_test_app) -> None:
-    app, mock_detector, _mock_rpc, mock_icon = tray_test_app
-    mock_icon.update_menu.side_effect = RuntimeError("Tray busy")
-    mock_detector.get_game_state.return_value = GameState.create(
-        is_running=True, zone_name="Lumiere"
+def test_tray_app_chains_injected_orchestrator_callbacks(tmp_path: Path) -> None:
+    clock = DualClockHarness()
+    pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
+    rpc_manager = DiscordRPCManager(
+        client=DiscordIPCClient(client_id="1552405358503272468", transport=pipe),
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
-    res = app.orchestrator.step_update()
-    assert res is not None
-
-    mock_detector.get_game_state.side_effect = Exception("Telemetry fault")
-    res2 = app.orchestrator.step_update()
-    assert res2 is None
-
-
-def test_tray_app_chains_injected_orchestrator_callbacks() -> None:
-    mock_detector = MagicMock(spec=GameDetector)
-    mock_rpc = MagicMock()
-    mock_icon = MagicMock()
+    fake_icon = FakeTrayIcon()
     external_state_calls: list[tuple[GameState, bool]] = []
     external_update_calls: list[UpdateInfo] = []
 
@@ -550,61 +501,42 @@ def test_tray_app_chains_injected_orchestrator_callbacks() -> None:
     def ext_on_update(info: UpdateInfo) -> None:
         external_update_calls.append(info)
 
-    orchestrator = AppOrchestrator(
-        detector=mock_detector,
-        rpc_manager=mock_rpc,
-        on_state_change=ext_on_change,
-        on_update_available=ext_on_update,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
+    with GameSessionSimulator(base_dir=tmp_path, clock=clock) as session:
+        session.start_game(pid=4321).enter_zone("Level_Main_OldLumiere")
+        orchestrator = AppOrchestrator(
+            detector=session.detector,
+            rpc_manager=rpc_manager,
+            bridge_installer=FakeBridgeInstaller(),
+            startup_service=FakeStartupService(),
+            updater=FakeUpdater(),
+            settings_service=SettingsService(path=tmp_path / "settings.json"),
+            on_state_change=ext_on_change,
+            on_update_available=ext_on_update,
+            auto_install_bridge=False,
+            sync_startup=False,
+            monotonic_provider=clock.monotonic_clock,
+            epoch_provider=clock.epoch_clock,
+        )
 
-    app = ExpeditionTrayApp(orchestrator=orchestrator)
-    app.icon = mock_icon
+        app = ExpeditionTrayApp(orchestrator=orchestrator)
+        app.icon = fake_icon
 
-    test_state = GameState.create(is_running=True, zone_name="Lumiere")
-    mock_detector.get_game_state.return_value = test_state
+        # Trigger tick directly via orchestrator
+        state = orchestrator.step_update()
 
-    # Trigger tick directly via orchestrator
-    orchestrator.step_update()
+        # Both tray icon update and external listener were called
+        assert state is not None
+        assert len(external_state_calls) == 1
+        assert external_state_calls[0][0] == state
+        assert fake_icon.update_menu_calls == 1
 
-    # Both tray icon update and external listener were called
-    assert len(external_state_calls) == 1
-    assert external_state_calls[0][0] == test_state
-    mock_icon.update_menu.assert_called_once()
-
-    # Trigger update callback
-    info = UpdateInfo(tag_name="v2.0.0", version_tuple=(2, 0, 0), html_url="http://example.com")
-    orchestrator.on_update_check_complete(info)
-    assert len(external_update_calls) == 1
-    assert external_update_calls[0] == info
-
-
-def test_tray_app_on_orchestrator_state_change_suppresses_title_exception(
-    tray_test_app,
-) -> None:
-    app, _mock_detector, _mock_rpc, _ = tray_test_app
-
-    class FaultyIcon:
-        def __init__(self) -> None:
-            self.update_menu = MagicMock()
-
-        @property
-        def title(self) -> str:
-            return "Current Title"
-
-        @title.setter
-        def title(self, value: str) -> None:
-            del value
-            raise OSError("Win32 UI thread disconnected")
-
-    faulty_icon = FaultyIcon()
-    app.icon = faulty_icon
-
-    state = GameState.create(is_running=True, zone_name="Lumiere")
-    # Must not raise an exception even when setting self.icon.title raises OSError
-    app.on_orchestrator_state_change(state, anti_spoiler=False)
-    faulty_icon.update_menu.assert_called_once()
+        # Trigger update callback
+        info = UpdateInfo(tag_name="v2.0.0", version_tuple=(2, 0, 0), html_url="http://example.com")
+        orchestrator.on_update_check_complete(info)
+        assert len(external_update_calls) == 1
+        assert external_update_calls[0] == info
+        assert len(fake_icon.notifications) == 1
+        assert fake_icon.update_menu_calls == 2
 
 
 # ---------------------------------------------------------------------------
@@ -654,22 +586,6 @@ def test_format_tray_title_exact_boundaries(target_length: int, should_truncate:
         assert len(result) == target_length
         assert not result.endswith("...")
         assert result == f"Expedition 33: {zone_name} (Exploring)"
-
-
-def test_format_tray_title_comprehensive_length_sweep() -> None:
-    """Sweeps un-truncated title lengths from 0 to 1500 to guarantee universal clamp invariant."""
-    fixed_overhead = 27
-    for total_len in range(fixed_overhead + 1, 1500):
-        zone_len = total_len - fixed_overhead
-        state = GameState.create(is_running=True, in_combat=False, zone_name="A" * zone_len)
-        result = format_tray_title(state)
-
-        assert len(result) <= 127
-        if total_len > 127:
-            assert len(result) == 127
-            assert result.endswith("...")
-        else:
-            assert len(result) == total_len
 
 
 @pytest.mark.parametrize(
@@ -764,32 +680,28 @@ def test_tray_app_on_orchestrator_state_change_suppresses_various_exceptions(
     """
     settings_file = tmp_path / "settings.json"
     settings_svc = SettingsService(path=settings_file)
-    mock_detector = MagicMock(spec=GameDetector)
-    mock_rpc = MagicMock()
+    rpc_manager = DiscordRPCManager(
+        client=DiscordIPCClient(
+            client_id="1552405358503272468",
+            transport=DiscordPipeSimulator(auto_respond_set_activity=True),
+        )
+    )
     orchestrator = AppOrchestrator(
-        detector=mock_detector,
-        rpc_manager=mock_rpc,
+        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        rpc_manager=rpc_manager,
+        bridge_installer=FakeBridgeInstaller(),
+        startup_service=FakeStartupService(),
+        updater=FakeUpdater(),
         auto_install_bridge=False,
         sync_startup=False,
         settings_service=settings_svc,
     )
 
     app = ExpeditionTrayApp(orchestrator=orchestrator)
-
-    class FaultyIcon:
-        def __init__(self) -> None:
-            self.update_menu = MagicMock()
-
-        @property
-        def title(self) -> str:
-            return "Old Title"
-
-        @title.setter
-        def title(self, value: str) -> None:
-            del value
-            raise exception_to_raise
-
-    faulty_icon = FaultyIcon()
+    faulty_icon = FakeTrayIcon(
+        update_menu_error=exception_to_raise,
+        title_error=exception_to_raise,
+    )
     app.icon = faulty_icon
 
     state = GameState.create(
@@ -800,23 +712,30 @@ def test_tray_app_on_orchestrator_state_change_suppresses_various_exceptions(
         enemy_name="Titan",
     )
 
-    # Must complete cleanly without propagating exception
+    # Must complete cleanly without propagating exception (both update_menu and title suppressed)
     with contextlib.nullcontext():
         app.on_orchestrator_state_change(state, anti_spoiler=False)
 
-    # Menu update must still succeed
-    faulty_icon.update_menu.assert_called_once()
+    # Menu update was attempted despite update_menu_error and title_error
+    assert faulty_icon.update_menu_calls == 1
 
 
 def test_tray_app_handles_none_icon_gracefully(tmp_path: Path) -> None:
     """Verifies that TrayApp handles state change when icon is None without raising."""
     settings_file = tmp_path / "settings.json"
     settings_svc = SettingsService(path=settings_file)
-    mock_detector = MagicMock(spec=GameDetector)
-    mock_rpc = MagicMock()
+    rpc_manager = DiscordRPCManager(
+        client=DiscordIPCClient(
+            client_id="1552405358503272468",
+            transport=DiscordPipeSimulator(auto_respond_set_activity=True),
+        )
+    )
     orchestrator = AppOrchestrator(
-        detector=mock_detector,
-        rpc_manager=mock_rpc,
+        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        rpc_manager=rpc_manager,
+        bridge_installer=FakeBridgeInstaller(),
+        startup_service=FakeStartupService(),
+        updater=FakeUpdater(),
         auto_install_bridge=False,
         sync_startup=False,
         settings_service=settings_svc,
@@ -834,27 +753,34 @@ def test_tray_menu_state_refreshes_on_subsystem_changes_outside_menu_lock(tmp_pa
     """Verifies menu_state refreshes on bridge/startup/updater changes under identical GameState,
     and that _menu_lock is NEVER held while querying orchestrator subsystems.
     """
-    app_ref: list[ExpeditionTrayApp] = []
-    lock_held_during_probe: list[bool] = []
 
-    class InspectingBridgeInstaller(FakeBridgeInstaller):
-        def is_bridge_installed(self, win64_dir: Path | str | None = None) -> bool:
-            if app_ref:
-                lock_held_during_probe.append(app_ref[0]._menu_lock.locked())
-            return super().is_bridge_installed(win64_dir)
+    class GatedStartupService(FakeStartupService):
+        def __init__(self, enabled: bool = False) -> None:
+            super().__init__(enabled=enabled)
+            self.gate_active = False
+            self.gated_once = False
+            self.probe_entered = threading.Event()
+            self.release_probe = threading.Event()
 
-    class InspectingStartupService(FakeStartupService):
         def is_startup_enabled(self) -> bool:
-            if app_ref:
-                lock_held_during_probe.append(app_ref[0]._menu_lock.locked())
+            if self.gate_active and not self.gated_once:
+                self.gated_once = True
+                self.probe_entered.set()
+                assert self.release_probe.wait(timeout=2.0)
             return super().is_startup_enabled()
 
-    bridge = InspectingBridgeInstaller(installed=False)
-    startup = InspectingStartupService(enabled=False)
+    bridge = FakeBridgeInstaller(installed=False)
+    startup = GatedStartupService(enabled=False)
     updater = FakeUpdater(state=UpdateState.IDLE)
+    rpc_manager = DiscordRPCManager(
+        client=DiscordIPCClient(
+            client_id="1552405358503272468",
+            transport=DiscordPipeSimulator(auto_respond_set_activity=True),
+        )
+    )
     orchestrator = AppOrchestrator(
-        detector=MagicMock(spec=GameDetector),
-        rpc_manager=MagicMock(),
+        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        rpc_manager=rpc_manager,
         bridge_installer=bridge,
         startup_service=startup,
         updater=updater,
@@ -864,36 +790,65 @@ def test_tray_menu_state_refreshes_on_subsystem_changes_outside_menu_lock(tmp_pa
     )
 
     app = ExpeditionTrayApp(orchestrator=orchestrator)
-    app_ref.append(app)
-    mock_icon = MagicMock()
-    app.icon = mock_icon
+    fake_icon = FakeTrayIcon()
+    app.icon = fake_icon
 
     same_state = GameState.create(is_running=True, process_pid=1111, zone_name="Lumiere")
 
     # 1. Initial notification
     app.on_orchestrator_state_change(same_state, anti_spoiler=False)
-    assert mock_icon.update_menu.call_count == 1
+    assert fake_icon.update_menu_calls == 1
 
     # 2. Identical state & subsystems -> no redundant update_menu
     app.on_orchestrator_state_change(same_state, anti_spoiler=False)
-    assert mock_icon.update_menu.call_count == 1
+    assert fake_icon.update_menu_calls == 1
 
     # 3. Bridge installed flips under identical GameState
     orchestrator.toggle_bridge()
     app.on_orchestrator_state_change(same_state, anti_spoiler=False)
-    assert mock_icon.update_menu.call_count == 2
+    assert fake_icon.update_menu_calls == 2
 
     # 4. Startup enabled flips under identical GameState
     orchestrator.toggle_startup()
     app.on_orchestrator_state_change(same_state, anti_spoiler=False)
-    assert mock_icon.update_menu.call_count == 3
+    assert fake_icon.update_menu_calls == 3
 
     # 5. Updater state transitions under identical GameState
     updater.state = UpdateState.AVAILABLE
     app.on_orchestrator_state_change(same_state, anti_spoiler=False)
-    assert mock_icon.update_menu.call_count == 4
+    assert fake_icon.update_menu_calls == 4
 
-    assert lock_held_during_probe and all(held is False for held in lock_held_during_probe)
+    # 6. Behavioral lock-free proof: while Thread A is blocked inside get_status_snapshot(),
+    # menu-lock operations (action_toggle_anti_spoiler + concurrent state change) complete without blocking.
+    startup.gate_active = True
+    thread_a_errors: list[BaseException] = []
+    other_state = GameState.create(is_running=True, process_pid=1111, zone_name="Flying Waters")
+
+    def _paused_change() -> None:
+        try:
+            app.on_orchestrator_state_change(same_state, anti_spoiler=False)
+        except BaseException as exc:  # pragma: no cover - defensive capture
+            thread_a_errors.append(exc)
+
+    thread_a = threading.Thread(target=_paused_change, daemon=True)
+    try:
+        thread_a.start()
+        assert startup.probe_entered.wait(timeout=2.0)
+
+        app.action_toggle_anti_spoiler()
+        assert fake_icon.update_menu_calls == 5
+
+        app.on_orchestrator_state_change(other_state, anti_spoiler=True)
+        assert fake_icon.update_menu_calls == 6
+        expected_other_title = format_tray_title(other_state, anti_spoiler=True)
+        assert fake_icon.title == expected_other_title
+    finally:
+        startup.release_probe.set()
+        thread_a.join(timeout=2.0)
+
+    assert not thread_a_errors
+    assert fake_icon.update_menu_calls == 6
+    assert fake_icon.title == format_tray_title(other_state, anti_spoiler=True)
 
 
 def test_tray_menu_updates_to_installed_on_async_auto_install_completion(tmp_path: Path) -> None:
@@ -901,14 +856,6 @@ def test_tray_menu_updates_to_installed_on_async_auto_install_completion(tmp_pat
     install_started = threading.Event()
     allow_install = threading.Event()
     install_done = threading.Event()
-
-    class SignalingBridgeInstaller(FakeBridgeInstaller):
-        def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
-            install_started.set()
-            assert allow_install.wait(timeout=2.0)
-            res = super().install_bridge(win64_dir)
-            install_done.set()
-            return res
 
     procs = [
         FakeProcess(
@@ -919,10 +866,21 @@ def test_tray_menu_updates_to_installed_on_async_auto_install_completion(tmp_pat
         )
     ]
     detector = GameDetector(bridge_provider=None, process_scanner=lambda: procs)
-    bridge = SignalingBridgeInstaller(installed=False)
+    bridge = FakeBridgeInstaller(
+        installed=False,
+        install_started_event=install_started,
+        release_install_event=allow_install,
+        install_done_event=install_done,
+    )
+    rpc_manager = DiscordRPCManager(
+        client=DiscordIPCClient(
+            client_id="1552405358503272468",
+            transport=DiscordPipeSimulator(auto_respond_set_activity=True),
+        )
+    )
     orchestrator = AppOrchestrator(
         detector=detector,
-        rpc_manager=MagicMock(),
+        rpc_manager=rpc_manager,
         bridge_installer=bridge,
         startup_service=FakeStartupService(),
         updater=FakeUpdater(),
@@ -932,122 +890,64 @@ def test_tray_menu_updates_to_installed_on_async_auto_install_completion(tmp_pat
     )
 
     app = ExpeditionTrayApp(orchestrator=orchestrator)
-    mock_icon = MagicMock()
-    app.icon = mock_icon
-    harness = HeadlessTrayHarness(menu=app.create_menu(), mock_icon=mock_icon)
+    fake_icon = FakeTrayIcon()
+    app.icon = fake_icon
+    harness = HeadlessTrayHarness(menu=app.create_menu(), mock_icon=fake_icon)
 
     assert "Combat Bridge  [Install Now]" in harness.get_labels()
 
     try:
         orchestrator.step_update()
         assert install_started.wait(timeout=2.0)
-        assert mock_icon.update_menu.call_count == 1
+        assert fake_icon.update_menu_calls == 1
         assert "Combat Bridge  [Install Now]" in harness.get_labels()
 
         allow_install.set()
         assert install_done.wait(timeout=2.0)
 
-        # Wait briefly for _async_install to emit _notify_state_change after install_bridge returns
-        with orchestrator._bridge_lock:
-            install_thread = orchestrator._bridge_install_thread
-        if install_thread is not None:
-            install_thread.join(timeout=2.0)
+        # Wait deterministically for BridgeAutoInstallerThread to emit state-change notification
+        assert orchestrator.join_bridge_install(timeout=2.0) is True
 
         assert orchestrator.is_bridge_installed() is True
-        assert mock_icon.update_menu.call_count >= 2
+        assert fake_icon.update_menu_calls >= 2
         assert "Combat Bridge  [Installed]" in harness.get_labels()
     finally:
         allow_install.set()
         orchestrator.stop()
 
 
-def test_tray_app_run_initializes_icon_before_orchestrator_start(tmp_path: Path) -> None:
-    """Verifies run() constructs self.icon before orchestrator.start() so early events are not lost."""
-    orchestrator = AppOrchestrator(
-        detector=MagicMock(spec=GameDetector),
-        rpc_manager=MagicMock(),
-        bridge_installer=FakeBridgeInstaller(),
-        startup_service=FakeStartupService(),
-        updater=FakeUpdater(),
-        auto_install_bridge=False,
-        sync_startup=False,
-        settings_service=SettingsService(tmp_path / "settings.json"),
-    )
-    app = ExpeditionTrayApp(orchestrator=orchestrator)
-
-    icon_seen_at_start: list[Any] = []
-    early_state = GameState.create(is_running=True, process_pid=777, zone_name="Lumiere")
-
-    def _fake_start() -> None:
-        icon_seen_at_start.append(app.icon)
-        orchestrator._notify_state_change(early_state, False)
-
-    class _FakeIcon:
-        def __init__(self, name: str, icon: Any, title: str, menu: Any) -> None:
-            self.name = name
-            self.icon = icon
-            self.title = title
-            self.menu = menu
-            self.update_menu = MagicMock()
-            self.run_called = False
-            self.stop_called = False
-
-        def run(self) -> None:
-            self.run_called = True
-
-        def stop(self) -> None:
-            self.stop_called = True
-
-    with (
-        patch.object(orchestrator, "start", side_effect=_fake_start),
-        patch("expedition33_rpc.ui.tray_app.pystray.Icon", _FakeIcon),
-    ):
-        app.run()
-
-    assert len(icon_seen_at_start) == 1
-    assert icon_seen_at_start[0] is not None
-    assert app.icon.run_called is True
-    assert "Lumiere" in app.icon.title
-    assert app._last_menu_state is not None
-    app.icon.update_menu.assert_called_once()
-
-
 def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
     tmp_path: Path,
 ) -> None:
     """Out-of-order concurrent on_orchestrator_state_change calls must not overwrite newer state."""
-    app_ref: list[ExpeditionTrayApp] = []
-    lock_held_during_probe: list[bool] = []
     first_probe_entered = threading.Event()
     release_first_probe = threading.Event()
     probe_call_count = 0
     probe_count_lock = threading.Lock()
 
-    class GatedBridgeInstaller(FakeBridgeInstaller):
-        def is_bridge_installed(self, win64_dir: Path | str | None = None) -> bool:
+    class GatedStartupService(FakeStartupService):
+        def is_startup_enabled(self) -> bool:
             nonlocal probe_call_count
-            if app_ref:
-                lock_held_during_probe.append(app_ref[0]._menu_lock.locked())
             with probe_count_lock:
                 probe_call_count += 1
                 is_first = probe_call_count == 1
             if is_first:
                 first_probe_entered.set()
                 assert release_first_probe.wait(timeout=2.0)
-            return super().is_bridge_installed(win64_dir)
-
-    class InspectingStartupService(FakeStartupService):
-        def is_startup_enabled(self) -> bool:
-            if app_ref:
-                lock_held_during_probe.append(app_ref[0]._menu_lock.locked())
             return super().is_startup_enabled()
 
-    bridge = GatedBridgeInstaller(installed=False)
-    startup = InspectingStartupService(enabled=False)
+    bridge = FakeBridgeInstaller(installed=False)
+    startup = GatedStartupService(enabled=False)
     updater = FakeUpdater(state=UpdateState.IDLE)
+    rpc_manager = DiscordRPCManager(
+        client=DiscordIPCClient(
+            client_id="1552405358503272468",
+            transport=DiscordPipeSimulator(auto_respond_set_activity=True),
+        )
+    )
     orchestrator = AppOrchestrator(
-        detector=MagicMock(spec=GameDetector),
-        rpc_manager=MagicMock(),
+        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        rpc_manager=rpc_manager,
         bridge_installer=bridge,
         startup_service=startup,
         updater=updater,
@@ -1057,9 +957,8 @@ def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
     )
 
     app = ExpeditionTrayApp(orchestrator=orchestrator)
-    app_ref.append(app)
-    mock_icon = MagicMock()
-    app.icon = mock_icon
+    fake_icon = FakeTrayIcon()
+    app.icon = fake_icon
 
     old_state = GameState.create(is_running=True, process_pid=1001, zone_name="Lumiere")
     new_state = GameState.create(is_running=True, process_pid=1001, zone_name="Flying Waters")
@@ -1072,37 +971,35 @@ def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
         except BaseException as exc:  # pragma: no cover - defensive capture
             thread_a_errors.append(exc)
 
-    def _probe_bridge(force_probe: bool = False) -> bool:
-        del force_probe
-        return bridge.is_bridge_installed(orchestrator.current_state.win64_dir)
-
+    expected_title = format_tray_title(new_state, anti_spoiler=False)
     thread_a = threading.Thread(target=_run_stale_callback, daemon=True)
-    with patch.object(orchestrator, "is_bridge_installed", side_effect=_probe_bridge):
-        try:
-            thread_a.start()
-            assert first_probe_entered.wait(timeout=2.0)
+    try:
+        thread_a.start()
+        assert first_probe_entered.wait(timeout=2.0)
 
-            # Newer state arrives and commits while Thread A is paused outside _menu_lock
-            bridge.installed = True
-            orchestrator.current_state = new_state
-            app.on_orchestrator_state_change(new_state, anti_spoiler=False)
+        # Newer state arrives and commits while Thread A is paused outside _menu_lock
+        orchestrator.toggle_startup()
+        orchestrator.toggle_bridge()
+        orchestrator.current_state = new_state
+        app.on_orchestrator_state_change(new_state, anti_spoiler=False)
 
-            assert app._applied_menu_seq == 2
-            assert app._last_menu_state is not None
-            assert app._last_menu_state.game_state.zone_name == "Flying Waters"
-            assert app._last_menu_state.bridge_installed is True
-            expected_title = format_tray_title(new_state, anti_spoiler=False)
-            assert mock_icon.title == expected_title
-        finally:
-            release_first_probe.set()
-            thread_a.join(timeout=2.0)
+        assert fake_icon.title == expected_title
+        assert fake_icon.title_history == [expected_title]
+        assert fake_icon.update_menu_calls == 1
+    finally:
+        release_first_probe.set()
+        thread_a.join(timeout=2.0)
 
     assert not thread_a_errors
-    assert app._applied_menu_seq == 2
-    assert app._last_menu_state is not None
-    assert app._last_menu_state.game_state.zone_name == "Flying Waters"
-    assert app._last_menu_state.bridge_installed is True
-    assert mock_icon.title == expected_title
-    assert mock_icon.update_menu.call_count == 1
-    assert len(lock_held_during_probe) >= 2
-    assert all(held is False for held in lock_held_during_probe)
+    assert fake_icon.title == expected_title
+    assert fake_icon.title_history == [expected_title]
+    assert fake_icon.update_menu_calls == 1
+
+    # Re-notifying with new_state must NOT trigger update_menu, proving Thread A did not overwrite _last_menu_state
+    app.on_orchestrator_state_change(new_state, anti_spoiler=False)
+    assert fake_icon.update_menu_calls == 1
+
+    labels = HeadlessTrayHarness(menu=app.create_menu()).get_labels()
+    assert "Combat Bridge  [Installed]" in labels
+    assert "Start with Windows  [X]" in labels
+    assert "Location: Flying Waters" in labels

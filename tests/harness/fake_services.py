@@ -29,13 +29,22 @@ class FakeBridgeInstaller(BridgeInstallerProtocol):
         install_success: bool = True,
         install_msg: str = "Success",
         raise_on_install: Exception | None = None,
+        install_started_event: threading.Event | None = None,
+        release_install_event: threading.Event | None = None,
+        install_done_event: threading.Event | None = None,
+        raise_on_uninstall: Exception | None = None,
     ) -> None:
         self.installed = installed
         self.game_win64_dir = game_win64_dir
         self.install_success = install_success
         self.install_msg = install_msg
         self.raise_on_install = raise_on_install
+        self.install_started_event = install_started_event
+        self.release_install_event = release_install_event
+        self.install_done_event = install_done_event
+        self.raise_on_uninstall = raise_on_uninstall
         self.install_call_count = 0
+        self.uninstall_call_count = 0
 
     def find_game_win64_directory(
         self,
@@ -53,14 +62,25 @@ class FakeBridgeInstaller(BridgeInstallerProtocol):
     def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
         del win64_dir
         self.install_call_count += 1
-        if self.raise_on_install:
-            raise self.raise_on_install
-        if self.install_success:
-            self.installed = True
-        return self.install_success, self.install_msg
+        if self.install_started_event is not None:
+            self.install_started_event.set()
+        if self.release_install_event is not None:
+            self.release_install_event.wait(timeout=3.0)
+        try:
+            if self.raise_on_install is not None:
+                raise self.raise_on_install
+            if self.install_success:
+                self.installed = True
+            return self.install_success, self.install_msg
+        finally:
+            if self.install_done_event is not None:
+                self.install_done_event.set()
 
     def uninstall_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
         del win64_dir
+        self.uninstall_call_count += 1
+        if self.raise_on_uninstall is not None:
+            raise self.raise_on_uninstall
         self.installed = False
         return True, "Uninstalled"
 

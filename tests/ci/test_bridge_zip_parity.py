@@ -47,7 +47,7 @@ def test_bridge_zip_pinned_ue4ss_sha256_manifest() -> None:
             assert actual_hash == expected_hash, f"{entry}: {actual_hash} != {expected_hash}"
 
 
-@pytest.mark.integration
+@pytest.mark.ci
 def test_build_bridge_zip_roundtrip_preserves_binaries(tmp_path: Path) -> None:
     """Integration check: rebuild_bridge_zip repacks deterministically and preserves binaries."""
     tmp_zip = tmp_path / "bridge.zip"

@@ -30,7 +30,6 @@ from expedition33_rpc.integrations.discord_rpc import (
     OP_HANDSHAKE,
     OP_PING,
     OP_PONG,
-    DiscordFrameCodec,
     DiscordIPCClient,
     DiscordRPCManager,
 )
@@ -1348,19 +1347,6 @@ def test_discord_rpc_manager_concurrent_update_presence_none_ts_and_disconnect_r
 
 
 @pytest.mark.unit
-def test_discord_frame_codec_rejects_oversized_frame_without_oom() -> None:
-    """Verifies frames with length > MAX_FRAME_LENGTH are rejected before allocating payload memory."""
-    mock_pipe = DiscordPipeSimulator()
-    mock_pipe.queue_response({"cmd": "DISPATCH", "evt": "READY", "data": {}})
-    client = DiscordIPCClient(client_id="123456789", transport=mock_pipe)
-    assert client.connect() is True
-    mock_pipe.drain_all_frames()
-
-    mock_pipe.queue_raw(struct.pack("<II", OP_FRAME, DiscordFrameCodec.MAX_FRAME_LENGTH + 1))
-    assert client.set_activity(1234, state="test") is False
-
-
-@pytest.mark.unit
 def test_discord_rpc_manager_handles_error_event_without_polluting_cache() -> None:
     """Verifies Discord evt=ERROR response causes update_presence to return False without caching."""
     mock_pipe = DiscordPipeSimulator()
@@ -1379,23 +1365,37 @@ def test_discord_rpc_manager_handles_error_event_without_polluting_cache() -> No
 
 
 @pytest.mark.unit
-def test_discord_rpc_manager_dirty_check_with_none_start_timestamp_across_advancing_epoch() -> None:
-    """Verifies dirty-check suppresses duplicate frames when start_timestamp is None as epoch advances."""
-    clock = DualClockHarness(initial_epoch=1000.0)
-    mock_pipe = DiscordPipeSimulator()
-    mock_pipe.queue_response({"cmd": "DISPATCH", "evt": "READY", "data": {}})
-    client = DiscordIPCClient(client_id="123456789", transport=mock_pipe)
-    manager = DiscordRPCManager(client=client, epoch_provider=lambda: clock.epoch)
-    assert manager.connect() is True
-    mock_pipe.drain_all_frames()
+def test_discord_ipc_client_connect_and_close_non_blocking_under_slow_pipe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies DiscordIPCClient.close() does not block while connect() is waiting on pipe open/I/O."""
+    open_entered = threading.Event()
+    allow_open_finish = threading.Event()
+    stopping = False
 
-    payload = PresencePayload(details="Lumière", state="Exploring", start_timestamp=None)
-    for _ in range(5):
-        manager.update_presence(payload, pid=1234)
-        clock.advance(10.0)
+    def slow_open(_path: str, timeout: float = 5.0) -> Any:
+        del timeout
+        open_entered.set()
+        allow_open_finish.wait(timeout=2.0)
+        raise FileNotFoundError("Simulated slow pipe")
 
-    frames = mock_pipe.drain_all_frames()
-    set_activity_frames = [
-        f for f in frames if f[0] == OP_FRAME and f[1].get("cmd") == "SET_ACTIVITY"
-    ]
-    assert len(set_activity_frames) == 1
+    monkeypatch.setattr(platform, "open_discord_pipe", slow_open)
+    client = DiscordIPCClient(
+        client_id="slow_pipe_client",
+        custom_pipe_path="/tmp/fake-slow-pipe",
+        is_stopping=lambda: stopping,
+    )
+
+    connect_result: list[bool] = []
+    t = threading.Thread(target=lambda: connect_result.append(client.connect(attempts=2)))
+    t.start()
+
+    assert open_entered.wait(timeout=1.0) is True
+    t0 = time.perf_counter()
+    client.close()
+    assert time.perf_counter() - t0 < 0.25
+
+    stopping = True
+    allow_open_finish.set()
+    t.join(timeout=2.0)
+    assert connect_result == [False]

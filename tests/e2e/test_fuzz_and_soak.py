@@ -18,7 +18,7 @@ from tests.harness.fuzz_generators import (
 )
 from tests.harness.orchestrator_chaos_harness import OrchestratorChaosHarness
 
-from expedition33_rpc.core.presence import build_presence_payload
+from expedition33_rpc.core.presence import DISCORD_MAX_FIELD_LENGTH, build_presence_payload
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import GameState
 from expedition33_rpc.detection.save_reader import SaveFileReader
@@ -82,18 +82,21 @@ def test_fuzz_multilingual_presence_length_invariants() -> None:
     inputs = generate_multilingual_presence_inputs(seed=33)
     assert len(inputs) == 20
     for item in inputs:
-        state = GameState(
-            is_running=True,
-            process_pid=1234,
-            zone_name=str(item.get("zone_name", "")),
-            in_combat=bool(item.get("in_combat", False)),
-            game_language=str(item.get("language", "en")),
-        )
-        payload = build_presence_payload(state)
-        for field in (payload.details, payload.state, payload.large_text):
-            if field is not None:
-                assert len(field) <= 127
-                assert len(field.encode("utf-8")) <= 128
+        for in_combat in (False, True):
+            state = GameState(
+                is_running=True,
+                process_pid=1234,
+                zone_name=str(item.get("zone", "")),
+                in_combat=in_combat,
+                enemy_name=str(item.get("enemy", "")) if in_combat else "",
+                checkpoint_name=str(item.get("checkpoint", "")),
+                game_language=str(item.get("language", "en")),
+            )
+            payload = build_presence_payload(state)
+            for field in (payload.details, payload.state, payload.large_text):
+                if field is not None:
+                    assert len(field) <= DISCORD_MAX_FIELD_LENGTH
+                    assert len(field.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
 
 
 @pytest.mark.soak

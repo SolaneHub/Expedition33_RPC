@@ -521,7 +521,7 @@ class MockDiscordServer:
                 os.unlink(self.pipe_path)
         server_sock.bind(self.pipe_path)
         server_sock.listen(5)
-        server_sock.settimeout(0.2)
+        server_sock.settimeout(0.02)
         self._ready_event.set()
 
         try:

@@ -356,6 +356,35 @@ def test_bridge_provider_rejects_non_numeric_timestamp(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_bridge_state_provider_hostile_tower_payloads(tmp_path: Path) -> None:
+    """Bool tower_floor and non-int tower_trial must be safely rejected without crashing."""
+    telemetry_file = tmp_path / "status.json"
+    provider = BridgeStateProvider(
+        paths=[str(telemetry_file)],
+        epoch_provider=lambda: 1000.0,
+    )
+
+    payload: dict[str, Any] = {
+        "timestamp": 1000.0,
+        "zone": "Endless Tower",
+        "in_combat": True,
+        "tower_floor": True,
+        "tower_trial": ["not_an_int", "also_bad"],
+    }
+    telemetry_file.write_text(json.dumps(payload), encoding="utf-8")
+    data = provider.read_game_data()
+    assert data is not None
+    assert data["tower_floor"] is None
+    assert data["tower_trial"] is None
+
+    payload["tower_trial"] = [True, 2]
+    telemetry_file.write_text(json.dumps(payload), encoding="utf-8")
+    data2 = provider.read_game_data()
+    assert data2 is not None
+    assert data2["tower_trial"] is None
+
+
+@pytest.mark.unit
 def test_game_state_frozen_immutability() -> None:
     state = GameState.create(is_running=True, zone_name="Old Lumiere")
     attr_zone = "zone_name"
@@ -1216,8 +1245,48 @@ def test_game_detector_invalidates_exe_and_win64_dir_on_pid_reuse() -> None:
 
 
 @pytest.mark.unit
+def test_pid_reuse_invalidates_stale_paths(tmp_path: Path) -> None:
+    """When a PID is reused with a different create_time and exe_path, cached paths must update."""
+    dir_a = tmp_path / "install_a" / "Sandfall" / "Binaries" / "Win64"
+    dir_b = tmp_path / "install_b" / "Sandfall" / "Binaries" / "Win64"
+    dir_a.mkdir(parents=True)
+    dir_b.mkdir(parents=True)
+    exe_a = dir_a / "Sandfall-Win64-Shipping.exe"
+    exe_b = dir_b / "Sandfall-Win64-Shipping.exe"
+
+    proc_a = FakeProcess(
+        pid=4242,
+        name="Sandfall-Win64-Shipping.exe",
+        exe_path=str(exe_a),
+        create_time=100.0,
+    )
+    proc_b = FakeProcess(
+        pid=4242,
+        name="Sandfall-Win64-Shipping.exe",
+        exe_path=str(exe_b),
+        create_time=200.0,
+    )
+
+    current_proc = [proc_a]
+    detector = GameDetector(
+        process_scanner=lambda: list(current_proc),
+        bridge_provider=None,
+    )
+
+    detector.get_game_state(now_monotonic=1.0, now_epoch=1000.0)
+    assert detector.game_exe_path == str(exe_a)
+    assert detector.game_win64_dir == dir_a
+
+    # Simulate PID reuse
+    current_proc[0] = proc_b
+    detector.get_game_state(now_monotonic=2.0, now_epoch=1001.0)
+    assert detector.game_exe_path == str(exe_b)
+    assert detector.game_win64_dir == dir_b
+
+
+@pytest.mark.unit
 def test_zone_timer_ntp_jump_without_now_monotonic() -> None:
-    """Verifies ZoneTimerTracker handles an NTP epoch jump cleanly even without now_monotonic."""
+    """Verifies NTP jumps (+-3600s) do not corrupt zone_paused_duration without now_monotonic."""
     tracker = ZoneTimerTracker()
     t1 = tracker.update("Zone A", in_combat=False, now_epoch=1000.0)
     assert t1 == 1000.0
@@ -1226,10 +1295,19 @@ def test_zone_timer_ntp_jump_without_now_monotonic() -> None:
     c1 = tracker.update("Zone A", in_combat=True, now_epoch=1010.0)
     assert c1 == 1010.0
 
-    # NTP clock jumps backwards by 500s; exit combat
-    resumed = tracker.update("Zone A", in_combat=False, now_epoch=510.0)
-    assert isinstance(resumed, float)
+    # Negative NTP jump (-3600s) on combat exit: paused duration uses time.monotonic(), not epoch
+    resumed_neg = tracker.update("Zone A", in_combat=False, now_epoch=1010.0 - 3600.0)
+    assert isinstance(resumed_neg, float)
     assert tracker.current_zone_id == "Zone A"
+    assert 0.0 <= tracker.zone_paused_duration < 10.0
+
+    # Re-enter combat and simulate positive NTP jump (+3600s) on combat exit
+    tracker.update("Zone A", in_combat=True, now_epoch=1020.0)
+    resumed_pos = tracker.update("Zone A", in_combat=False, now_epoch=1020.0 + 3600.0)
+    assert isinstance(resumed_pos, float)
+    assert tracker.current_zone_id == "Zone A"
+    assert 0.0 <= tracker.zone_paused_duration < 10.0
+    assert resumed_pos < 1010.0
 
 
 @pytest.mark.unit
@@ -1246,3 +1324,29 @@ def test_save_file_reader_via_open_file_shared_binary(tmp_path: Path) -> None:
     reader = SaveFileReader(base_save_dir=save_dir)
     result = reader.get_latest_save_dir()
     assert result is None or isinstance(result, str)
+
+
+@pytest.mark.unit
+def test_game_detector_from_config_bundle() -> None:
+    """Verifies GameDetector.from_config(DetectorConfig(...)) unpacks all fields cleanly."""
+    from expedition33_rpc.detection.detector import DetectorConfig
+
+    mock_proc = FakeProcess(pid=2468, name="Sandfall-Win64-Shipping.exe")
+    bridge_provider = MagicMock(spec=BridgeStateProvider)
+    bridge_provider.read_game_data.return_value = {
+        "raw_zone": "Level_Main_OldLumiere",
+        "in_combat": False,
+        "checkpoint": "OldLumiere_Entry",
+        "timestamp": 1000.0,
+    }
+    config = DetectorConfig(
+        bridge_provider=bridge_provider,
+        process_scanner=lambda: [mock_proc],
+        idle_poll_interval=7.5,
+    )
+    detector = GameDetector.from_config(config)
+    assert detector.idle_poll_interval == 7.5
+    state = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    assert state.is_running is True
+    assert state.process_pid == 2468
+    assert state.raw_zone == "Level_Main_OldLumiere"

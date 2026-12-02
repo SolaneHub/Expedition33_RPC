@@ -79,6 +79,13 @@ def test_bridge_lua_write_status_schema_contract_with_state_provider() -> None:
     assert is_valid, f"Bridge contract verification failed: {errors}"
 
 
+def test_bridge_lua_runtime_contract() -> None:
+    """Verifies main.lua runtime serialization and helpers via Lua interpreter (or fails if REQUIRE_LUA_RUNTIME=1)."""
+    inspector = BridgeContractInspector()
+    is_valid, errors = inspector.verify_lua_runtime_contract()
+    assert is_valid, f"Bridge Lua runtime contract failed: {errors}"
+
+
 def test_bridge_state_provider_enforces_stale_timestamp_rejection(tmp_path: Path) -> None:
     proc_start = time.time()
     stale_timestamp = proc_start - 30.0

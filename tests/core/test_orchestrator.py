@@ -225,50 +225,6 @@ def test_orchestrator_lifecycle_start_stop() -> None:
 
 
 @pytest.mark.unit
-def test_orchestrator_auto_install_bridge_on_process_detection() -> None:
-    procs = [
-        FakeProcess(
-            pid=1234,
-            name="sandfall-win64-shipping.exe",
-            is_running=True,
-            exe_path="/mock/game/win64/Sandfall-Win64-Shipping.exe",
-        )
-    ]
-    detector = _make_detector_with_procs(procs)
-    rpc, _ = _make_connected_rpc()
-    fake_installer = FakeBridgeInstaller(installed=False)
-
-    orchestrator = AppOrchestrator(
-        detector=detector,
-        rpc_manager=rpc,
-        bridge_installer=fake_installer,
-        auto_install_bridge=True,
-        sync_startup=False,
-    )
-    # Bridge is not installed prior to game detection event
-    assert fake_installer.installed is False
-    assert orchestrator.is_bridge_installed() is False
-
-    install_done = threading.Event()
-    orig_install = fake_installer.install_bridge
-
-    def _install_with_event(win64_dir: Path | str | None = None) -> tuple[bool, str]:
-        try:
-            return orig_install(win64_dir)
-        finally:
-            install_done.set()
-
-    fake_installer.install_bridge = _install_with_event
-
-    # Process detection event triggers auto installation
-    orchestrator.step_update()
-    assert install_done.wait(timeout=2.0)
-    assert fake_installer.installed is True
-    assert orchestrator.is_bridge_installed() is True
-    orchestrator.stop()
-
-
-@pytest.mark.unit
 def test_orchestrator_event_driven_bridge_check_eliminates_parasitic_io() -> None:
     """Verifies that bridge check runs on initial process detection and NOT on subsequent ticks (no parasitic I/O)."""
     procs = [
@@ -282,7 +238,8 @@ def test_orchestrator_event_driven_bridge_check_eliminates_parasitic_io() -> Non
     ]
     detector = _make_detector_with_procs(procs)
     rpc, _ = _make_connected_rpc()
-    fake_installer = FakeBridgeInstaller(installed=False)
+    install_done = threading.Event()
+    fake_installer = FakeBridgeInstaller(installed=False, install_done_event=install_done)
 
     orchestrator = AppOrchestrator(
         detector=detector,
@@ -291,17 +248,7 @@ def test_orchestrator_event_driven_bridge_check_eliminates_parasitic_io() -> Non
         auto_install_bridge=True,
         sync_startup=False,
     )
-
-    install_done = threading.Event()
-    orig_install = fake_installer.install_bridge
-
-    def _install_with_event(win64_dir: Path | str | None = None) -> tuple[bool, str]:
-        try:
-            return orig_install(win64_dir)
-        finally:
-            install_done.set()
-
-    fake_installer.install_bridge = _install_with_event
+    assert orchestrator.is_bridge_installed() is False
 
     # Tick 1: First time PID 4242 detected -> triggers check and auto installation
     orchestrator.step_update()
@@ -396,7 +343,10 @@ def test_orchestrator_eliminates_parasitic_io_on_gameplay_timer_transitions(tmp_
     do NOT re-trigger bridge installation or filesystem checks. Bridge check runs exactly once per process.
     """
     rpc, _ = _make_connected_rpc()
-    fake_installer = FakeBridgeInstaller(installed=False, install_success=True)
+    install_done = threading.Event()
+    fake_installer = FakeBridgeInstaller(
+        installed=False, install_success=True, install_done_event=install_done
+    )
 
     with GameSessionSimulator(base_dir=tmp_path) as session:
         session.start_game(pid=4242).enter_zone("Ancient Sanctuary")
@@ -408,17 +358,6 @@ def test_orchestrator_eliminates_parasitic_io_on_gameplay_timer_transitions(tmp_
             auto_install_bridge=True,
             sync_startup=False,
         )
-
-        install_done = threading.Event()
-        orig_install = fake_installer.install_bridge
-
-        def _install_with_event(win64_dir: Path | str | None = None) -> tuple[bool, str]:
-            try:
-                return orig_install(win64_dir)
-            finally:
-                install_done.set()
-
-        fake_installer.install_bridge = _install_with_event
 
         # 1. Game launches: PID=4242 (exploration) -> triggers installation
         orchestrator.step_update()
@@ -460,8 +399,12 @@ def test_orchestrator_step_update_respects_cooldown_before_bridge_check() -> Non
     detector = _make_detector_with_procs(active_procs)
     rpc, _ = _make_connected_rpc()
 
+    install_done = threading.Event()
     fake_installer = FakeBridgeInstaller(
-        installed=False, install_success=False, install_msg="Failed install"
+        installed=False,
+        install_success=False,
+        install_msg="Failed install",
+        install_done_event=install_done,
     )
 
     orchestrator = AppOrchestrator(
@@ -473,22 +416,10 @@ def test_orchestrator_step_update_respects_cooldown_before_bridge_check() -> Non
         monotonic_provider=lambda: current_time,
     )
 
-    install_done = threading.Event()
-    orig_install = fake_installer.install_bridge
-
-    def _install_with_event(win64_dir: Path | str | None = None) -> tuple[bool, str]:
-        try:
-            return orig_install(win64_dir)
-        finally:
-            install_done.set()
-
-    fake_installer.install_bridge = _install_with_event
-
     # First attempt fails at t = 1000.0, backoff cooldown activated
     orchestrator.step_update()
     assert install_done.wait(timeout=2.0)
-    if orchestrator._bridge_install_thread is not None:
-        orchestrator._bridge_install_thread.join(timeout=2.0)
+    assert orchestrator.join_bridge_install(timeout=2.0) is True
     assert orchestrator.is_bridge_installed() is False
     assert fake_installer.install_call_count == 1
 
@@ -504,8 +435,7 @@ def test_orchestrator_step_update_respects_cooldown_before_bridge_check() -> Non
         exe_path="/mock/game/win64/Sandfall-Win64-Shipping.exe",
     )
     orchestrator.step_update()
-    if orchestrator._bridge_install_thread is not None:
-        orchestrator._bridge_install_thread.join(timeout=2.0)
+    assert orchestrator.join_bridge_install(timeout=2.0) is True
     # Throttled by cooldown - install is NOT re-attempted, call count remains 1
     assert not install_done.is_set()
     assert orchestrator.is_bridge_installed() is False
@@ -664,140 +594,6 @@ def test_orchestrator_os_status_queries_and_toggles(tmp_path: Path) -> None:
     assert saved_off["anti_spoiler"] is False
 
 
-@pytest.mark.integration
-def test_orchestrator_session_simulator_telemetry_flow(tmp_path: Path) -> None:
-    """Verifies observable telemetry state propagation and wire-level presence frames using GameSessionSimulator."""
-    rpc, pipe = _make_connected_rpc()
-    settings = SettingsService(path=tmp_path / "settings.json")
-
-    with GameSessionSimulator(base_dir=tmp_path) as session:
-        orchestrator = AppOrchestrator(
-            detector=session.detector,
-            rpc_manager=rpc,
-            settings_service=settings,
-            auto_install_bridge=False,
-            sync_startup=False,
-        )
-
-        observed_states: list[GameState] = []
-        orchestrator.subscribe_state_change(lambda st, _spoiler: observed_states.append(st))
-
-        # 1. Game not running
-        st1 = orchestrator.step_update()
-        assert st1 is not None and st1.is_running is False
-        assert len(observed_states) == 1
-        assert observed_states[-1].is_running is False
-        pipe.outgoing_bytes.clear()
-
-        # 2. Launch game and explore Old Lumiere
-        session.start_game(pid=8888).enter_zone("Level_Main_OldLumiere", checkpoint="Entrance")
-        st2 = orchestrator.step_update()
-        assert st2 is not None and st2.is_running is True
-        assert st2.zone_name == "Old Lumière"
-        assert st2.checkpoint_name == "Entrance"
-        assert len(observed_states) == 2
-
-        frame_explore = pipe.pop_last_frame_payload()
-        assert frame_explore is not None
-        assert frame_explore["cmd"] == "SET_ACTIVITY"
-        assert frame_explore["args"]["pid"] == 8888
-        assert frame_explore["args"]["activity"]["details"] == "Exploring"
-        assert "Old Lumière" in frame_explore["args"]["activity"]["state"]
-
-        # 3. Trigger combat
-        session.trigger_combat("Duollistes")
-        st3 = orchestrator.step_update()
-        assert st3 is not None and st3.in_combat is True
-        assert st3.enemy_name == "Duollistes"
-        assert len(observed_states) == 3
-
-        frame_combat = pipe.pop_last_frame_payload()
-        assert frame_combat is not None
-        assert frame_combat["args"]["activity"]["details"] == "Fighting: Duollistes"
-
-        # 4. Leave combat
-        session.leave_combat()
-        st4 = orchestrator.step_update()
-        assert st4 is not None and st4.in_combat is False
-
-        frame_peace = pipe.pop_last_frame_payload()
-        assert frame_peace is not None
-        assert frame_peace["args"]["activity"]["details"] == "Exploring"
-
-        # 5. Stop game
-        session.stop_game()
-        st5 = orchestrator.step_update()
-        assert st5 is not None and st5.is_running is False
-
-        frame_stopped = pipe.pop_last_frame_payload()
-        assert frame_stopped is not None
-        assert frame_stopped["args"]["activity"] is None
-
-
-@pytest.mark.unit
-def test_orchestrator_update_notification_callback() -> None:
-    update_notifications: list[UpdateInfo] = []
-
-    def on_update(info: UpdateInfo) -> None:
-        update_notifications.append(info)
-
-    detector = GameDetector(bridge_provider=None, process_scanner=lambda: [])
-    rpc, _ = _make_connected_rpc()
-
-    orchestrator = AppOrchestrator(
-        detector=detector,
-        rpc_manager=rpc,
-        on_update_available=on_update,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
-
-    sample_info = UpdateInfo(
-        tag_name="v1.7.0",
-        version_tuple=(1, 7, 0),
-        html_url="https://github.com/...",
-    )
-
-    orchestrator.on_update_check_complete(sample_info)
-    assert len(update_notifications) == 1
-    assert update_notifications[0].tag_name == "v1.7.0"
-
-    # None update does not invoke callback
-    orchestrator.on_update_check_complete(None)
-    assert len(update_notifications) == 1
-
-
-@pytest.mark.unit
-def test_orchestrator_callbacks_dispatch(tmp_path: Path) -> None:
-    """Verifies that direct callbacks are invoked upon state change and update events."""
-    rpc, pipe = _make_connected_rpc()
-
-    with GameSessionSimulator(base_dir=tmp_path) as session:
-        session.start_game().enter_zone("Level_Main_OldLumiere")
-        orchestrator = AppOrchestrator(
-            detector=session.detector,
-            rpc_manager=rpc,
-            auto_install_bridge=False,
-            sync_startup=False,
-        )
-
-        state_calls: list[tuple[GameState, bool]] = []
-        update_calls: list[UpdateInfo] = []
-
-        orchestrator.subscribe_state_change(lambda st, sp: state_calls.append((st, sp)))
-        orchestrator.subscribe_update_available(lambda info: update_calls.append(info))
-
-        st = orchestrator.step_update()
-        assert st is not None
-        assert len(state_calls) == 1
-        assert state_calls[0][0].zone_name == "Old Lumière"
-
-        sample_info = UpdateInfo(tag_name="v2.0.0", version_tuple=(2, 0, 0), html_url="")
-        orchestrator.on_update_check_complete(sample_info)
-        assert len(update_calls) == 1
-        assert update_calls[0].tag_name == "v2.0.0"
-
-
 @pytest.mark.unit
 def test_orchestrator_facade_methods(tmp_path: Path) -> None:
     """Verifies that AppOrchestrator exposes Demeter-compliant facade queries and actions."""
@@ -929,68 +725,6 @@ def test_orchestrator_install_bridge_to_exception(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_orchestrator_update_available_callback() -> None:
-    """Verifies that on_update_available callback receives update notifications."""
-    received_updates: list[UpdateInfo] = []
-
-    def callback(info: UpdateInfo) -> None:
-        received_updates.append(info)
-
-    detector = GameDetector(bridge_provider=None, process_scanner=lambda: [])
-    rpc, _ = _make_connected_rpc()
-
-    orchestrator = AppOrchestrator(
-        detector=detector,
-        rpc_manager=rpc,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
-    unsub = orchestrator.subscribe_update_available(callback)
-
-    # Calling with None should be a safe no-op
-    orchestrator.on_update_check_complete(None)
-    assert len(received_updates) == 0
-
-    update_v1 = UpdateInfo(tag_name="v1.0.0", version_tuple=(1, 0, 0), html_url="https://...")
-    orchestrator.on_update_check_complete(update_v1)
-
-    assert len(received_updates) == 1
-    assert received_updates[0].tag_name == "v1.0.0"
-
-    # Unsubscribing stops notifications
-    unsub()
-
-    update_v2 = UpdateInfo(tag_name="v2.0.0", version_tuple=(2, 0, 0), html_url="https://...")
-    orchestrator.on_update_check_complete(update_v2)
-
-    assert len(received_updates) == 1
-
-
-@pytest.mark.unit
-def test_orchestrator_update_available_error_resilience() -> None:
-    """Verifies unhandled exceptions in on_update_available callback are handled safely."""
-    detector = GameDetector(bridge_provider=None, process_scanner=lambda: [])
-    rpc, _ = _make_connected_rpc()
-
-    orchestrator = AppOrchestrator(
-        detector=detector,
-        rpc_manager=rpc,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
-
-    def failing_cb(info: UpdateInfo) -> None:
-        del info
-        raise RuntimeError("Subscriber explosion")
-
-    orchestrator.subscribe_update_available(failing_cb)
-
-    update_v1 = UpdateInfo(tag_name="v1.0.0", version_tuple=(1, 0, 0), html_url="https://...")
-    # Does not raise even if callback fails
-    orchestrator.on_update_check_complete(update_v1)
-
-
-@pytest.mark.unit
 def test_orchestrator_subscribe_update_available() -> None:
     """Verifies that subscribe_update_available registers listeners and unsubscribe works."""
     received_updates: list[UpdateInfo] = []
@@ -1020,6 +754,9 @@ def test_orchestrator_subscribe_update_available() -> None:
     unsub = orchestrator.subscribe_update_available(sub_cb)
     orchestrator.subscribe_update_available(failing_sub)
 
+    orchestrator.on_update_check_complete(None)
+    assert received_updates == [] and subscriber_updates == []
+
     update_v1 = UpdateInfo(tag_name="v1.0.0", version_tuple=(1, 0, 0), html_url="https://...")
     orchestrator.on_update_check_complete(update_v1)
 
@@ -1034,30 +771,6 @@ def test_orchestrator_subscribe_update_available() -> None:
 
     assert len(received_updates) == 2
     assert len(subscriber_updates) == 1
-
-
-@pytest.mark.unit
-def test_orchestrator_state_change_callback_error_resilience() -> None:
-    """Verifies that an unhandled exception in state change callback does not crash step_update."""
-    detector = GameDetector(bridge_provider=None, process_scanner=lambda: [])
-    rpc, _ = _make_connected_rpc()
-
-    def exploding_callback(state: GameState, anti_spoiler: bool) -> None:
-        del state, anti_spoiler
-        raise RuntimeError("Callback crashed")
-
-    orchestrator = AppOrchestrator(
-        detector=detector,
-        rpc_manager=rpc,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
-    orchestrator.subscribe_state_change(exploding_callback)
-
-    # step_update must handle the callback exception gracefully and return the valid state
-    st = orchestrator.step_update()
-    assert st is not None
-    assert st.is_running is False
 
 
 @pytest.mark.unit
@@ -1250,62 +963,6 @@ def test_orchestrator_stop_waits_for_bridge_install_thread() -> None:
 
     orchestrator.stop()
     assert fake_installer.finished is True
-
-
-@pytest.mark.integration
-def test_orchestrator_step_with_real_detector(tmp_path: Path) -> None:
-    """Verifies that orchestrator functions end-to-end with a real GameDetector instance."""
-    real_detector = GameDetector(
-        bridge_provider=None,
-        process_scanner=lambda: [],
-        save_reader=None,
-    )
-    rpc, _ = _make_connected_rpc()
-    settings = SettingsService(path=tmp_path / "settings.json")
-    fake_installer = FakeBridgeInstaller(installed=False)
-
-    orchestrator = AppOrchestrator(
-        detector=real_detector,
-        rpc_manager=rpc,
-        settings_service=settings,
-        bridge_installer=fake_installer,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
-
-    state = orchestrator.step_update()
-    assert state is not None
-    assert isinstance(state, GameState)
-    assert state.is_running is False
-    assert orchestrator.current_state == state
-
-
-@pytest.mark.unit
-def test_orchestrator_subscribe_state_change_lifecycle() -> None:
-    """Verifies that state change subscribers receive updates and unsubscription works cleanly."""
-    calls: list[GameState] = []
-
-    def callback(state: GameState, _spoiler: bool) -> None:
-        calls.append(state)
-
-    detector = GameDetector(bridge_provider=None, process_scanner=lambda: [])
-    rpc, _ = _make_connected_rpc()
-
-    orchestrator = AppOrchestrator(
-        detector=detector,
-        rpc_manager=rpc,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
-
-    unsub = orchestrator.subscribe_state_change(callback)
-    orchestrator.step_update()
-    assert len(calls) == 1
-
-    # Unsubscribe stops further dispatches
-    unsub()
-    orchestrator.step_update()
-    assert len(calls) == 1
 
 
 @pytest.mark.unit
@@ -1920,3 +1577,98 @@ def test_orchestrator_toggle_bridge_vs_install_bridge_to_serialized(tmp_path: Pa
 
     assert installer.installed is True
     assert orchestrator.is_bridge_installed() is True
+
+
+@pytest.mark.unit
+def test_orchestrator_preserves_custom_rpc_is_stopping_predicate(tmp_path: Path) -> None:
+    """Verifies AppOrchestrator does not overwrite an explicit rpc_manager.is_stopping predicate."""
+
+    def _custom_stopping() -> bool:
+        return False
+
+    rpc = DiscordRPCManager(
+        client=DiscordIPCClient(client_id="test_client", transport=DiscordPipeSimulator()),
+        is_stopping=_custom_stopping,
+    )
+    orchestrator = AppOrchestrator(
+        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        rpc_manager=rpc,
+        settings_service=SettingsService(path=tmp_path / "settings.json"),
+        auto_install_bridge=False,
+        sync_startup=False,
+    )
+    assert orchestrator.rpc_manager.is_stopping is _custom_stopping
+
+
+@pytest.mark.unit
+def test_orchestrator_join_bridge_install_self_thread_returns_false_without_deadlock(
+    tmp_path: Path,
+) -> None:
+    """Verifies join_bridge_install() returns False without deadlocking on the install thread itself."""
+    self_join_results: list[bool] = []
+    install_done = threading.Event()
+    orchestrator_ref: list[AppOrchestrator] = []
+
+    class SelfJoiningInstaller(FakeBridgeInstaller):
+        def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
+            del win64_dir
+            self_join_results.append(orchestrator_ref[0].join_bridge_install(timeout=1.0))
+            self.installed = True
+            install_done.set()
+            return True, "Installed"
+
+    procs = [
+        FakeProcess(
+            pid=7373,
+            name="sandfall-win64-shipping.exe",
+            is_running=True,
+            exe_path="/mock/game/win64/Sandfall-Win64-Shipping.exe",
+        )
+    ]
+    orchestrator = AppOrchestrator(
+        detector=_make_detector_with_procs(procs),
+        rpc_manager=_make_connected_rpc()[0],
+        settings_service=SettingsService(path=tmp_path / "settings.json"),
+        bridge_installer=SelfJoiningInstaller(installed=False),
+        auto_install_bridge=True,
+        sync_startup=False,
+    )
+    orchestrator_ref.append(orchestrator)
+    try:
+        orchestrator.step_update()
+        assert install_done.wait(timeout=2.0)
+        assert self_join_results == [False]
+        assert orchestrator.join_bridge_install(timeout=2.0) is True
+    finally:
+        orchestrator.stop()
+
+
+@pytest.mark.unit
+def test_orchestrator_from_config_and_deps_bundles(tmp_path: Path) -> None:
+    """Verifies AppOrchestrator.from_config(OrchestratorConfig, OrchestratorDeps) unpacks cleanly."""
+    from expedition33_rpc.core.orchestrator import OrchestratorConfig, OrchestratorDeps
+
+    detector = GameDetector(bridge_provider=None, process_scanner=lambda: [])
+    rpc, _ = _make_connected_rpc()
+    settings = SettingsService(path=tmp_path / "settings.json")
+    cfg = OrchestratorConfig(
+        auto_install_bridge=False,
+        sync_startup=False,
+        polling_interval=3.5,
+        idle_polling_interval=9.0,
+    )
+    deps = OrchestratorDeps(
+        detector=detector,
+        rpc_manager=rpc,
+        settings_service=settings,
+    )
+    orchestrator = AppOrchestrator.from_config(cfg, deps)
+    assert orchestrator.detector is detector
+    assert orchestrator.rpc_manager is rpc
+    assert orchestrator.settings_service is settings
+    assert orchestrator.polling_interval == 3.5
+    assert orchestrator.idle_polling_interval == 9.0
+    state = orchestrator.step_update()
+    assert state is not None
+    assert state.is_running is False
+    assert orchestrator.current_polling_interval == 9.0

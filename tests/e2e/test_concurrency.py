@@ -251,7 +251,7 @@ def test_concurrent_step_update_and_stop_bridge_install_thread_race() -> None:
 
         assert errors == [], f"Iteration {iteration} raised errors: {errors}"
         orchestrator.stop()
-        assert orchestrator._bridge_install_thread is None
+        assert orchestrator.join_bridge_install(timeout=0.0) is True
 
     initial_threads = {t for t in threading.enumerate() if t.is_alive()}
 

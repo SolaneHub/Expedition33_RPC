@@ -7,6 +7,7 @@ to ensure perfect bidirectional schema alignment with BridgeStateProvider.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -210,10 +211,19 @@ class BridgeContractInspector:
         """
         content = lua_content if lua_content is not None else self.read_mod_script()
         ok_tpl, tpl_errors = self._verify_with_template_fixtures(content, now)
-        lua_bin = shutil.which("lua") or shutil.which("luajit")
+        lua_bin = (
+            shutil.which("lua")
+            or shutil.which("lua5.4")
+            or shutil.which("lua54")
+            or shutil.which("luajit")
+        )
         if lua_bin:
             ok_lua, lua_errors = self._verify_with_lua_interpreter(lua_bin, content, now)
             return ok_tpl and ok_lua, [*tpl_errors, *lua_errors]
+        if os.environ.get("REQUIRE_LUA_RUNTIME") == "1":
+            return False, [
+                "REQUIRE_LUA_RUNTIME=1 is set, but none of 'lua', 'lua5.4', 'lua54', or 'luajit' was found on PATH"
+            ]
         return ok_tpl, tpl_errors
 
     def _verify_with_lua_interpreter(
@@ -257,19 +267,48 @@ os.time = function() return {int(now)} end
 -- 1. json_escape checks
 local esc = json_escape('a"b\\\\c\\nd\\re\\tf\\001')
 assert(esc == 'a\\\\"b\\\\\\\\c\\\\nd\\\\re\\\\tf\\\\u0001', 'json_escape mismatch: ' .. tostring(esc))
+assert(json_escape('') == '')
 
 -- 2. clean_enemy_bp_name checks
-assert(type(clean_enemy_bp_name('BP_Enemy_Duollistes_C')) == 'string')
+local bp1 = clean_enemy_bp_name('BP_Enemy_Duollistes_C')
+assert(type(bp1) == 'string' and bp1 ~= '', 'clean_enemy_bp_name failed for BP_Enemy_Duollistes_C')
+local bp2 = clean_enemy_bp_name('BP_Boss_Renoir_C_2147482647')
+assert(type(bp2) == 'string' and bp2 ~= '', 'clean_enemy_bp_name failed for BP_Boss_Renoir_C_2147482647')
+assert(clean_enemy_bp_name('') == '')
 
 -- 3. clean_level_name checks
-assert(type(clean_level_name('/Game/Maps/Level_Main_OldLumiere_P')) == 'string')
+local lvl1 = clean_level_name('/Game/Maps/Level_Main_OldLumiere_P')
+assert(type(lvl1) == 'string' and lvl1 ~= '', 'clean_level_name failed for OldLumiere')
+local lvl2 = clean_level_name('/Game/Maps/Level_MainMenu')
+assert(type(lvl2) == 'string' and lvl2 ~= '', 'clean_level_name failed for MainMenu')
 
 -- 4. format_enemy_summary checks
 local empty_sum = format_enemy_summary({{}})
 assert(type(empty_sum) == 'string' or empty_sum == nil)
+local single_sum = format_enemy_summary({{'Duollistes'}})
+assert(type(single_sum) == 'string' and single_sum ~= '', 'format_enemy_summary failed for single enemy')
+local multi_sum = format_enemy_summary({{'Duollistes', 'Alpha Gold Chevaliere'}})
+assert(type(multi_sum) == 'string' and multi_sum ~= '', 'format_enemy_summary failed for multiple enemies')
 
--- 5. write_status real JSON output with special chars, nulls, and empty arrays
+-- 5. write_status real JSON output with tower_trial variants (array, string, nil)
+local function read_all(p)
+    local fh = assert(io.open(p, 'rb'))
+    local data = fh:read('*a')
+    fh:close()
+    return data
+end
+
+write_status(true, 'Duollistes', 'Old Lumiere', 'Entrance', {{'Duollistes'}}, 4, {{2, 1}}, 'Level_Main_OldLumiere', 'Level_Main_OldLumiere_P', '/Game/Maps/OldLumiere')
+local json_array_trial = read_all({json.dumps(str(status_file))})
+assert(string.find(json_array_trial, '"tower_trial": %[2, 1%]'), 'Expected array tower_trial in: ' .. json_array_trial)
+
+write_status(true, 'Duollistes', 'Old Lumiere', 'Entrance', {{'Duollistes'}}, 4, 'Stage 1', 'Level_Main_OldLumiere', 'Level_Main_OldLumiere_P', '/Game/Maps/OldLumiere')
+local json_str_trial = read_all({json.dumps(str(status_file))})
+assert(string.find(json_str_trial, '"tower_trial": "Stage 1"'), 'Expected string tower_trial in: ' .. json_str_trial)
+
 write_status(true, 'Duollistes "Alpha" \\\\ Test\\nLine2', 'Old Lumiere', 'Entrance', {{}}, nil, nil, 'Level_Main_OldLumiere', 'Level_Main_OldLumiere_P', '/Game/Maps/OldLumiere')
+local json_nil_trial = read_all({json.dumps(str(status_file))})
+assert(string.find(json_nil_trial, '"tower_trial": null'), 'Expected null tower_trial in: ' .. json_nil_trial)
 """
             harness_file.write_text(harness_lua, encoding="utf-8")
             proc = subprocess.run(

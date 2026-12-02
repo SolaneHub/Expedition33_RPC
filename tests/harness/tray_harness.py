@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
+from collections.abc import Callable
 from typing import Any
 
 if (
@@ -14,6 +16,112 @@ if (
     os.environ.setdefault("PYSTRAY_BACKEND", "dummy")
 
 from pystray import Menu, MenuItem
+
+
+class FakeTrayIcon:
+    """Thread-safe test double for pystray.Icon recording menu updates, titles, and notifications."""
+
+    def __init__(
+        self,
+        name: str = "Expedition33RPC",
+        icon: Any = None,
+        title: str = "",
+        menu: Any = None,
+        *,
+        on_update_menu: Callable[[FakeTrayIcon], None] | None = None,
+        on_run: Callable[[FakeTrayIcon], None] | None = None,
+        update_menu_error: Exception | None = None,
+        title_error: Exception | None = None,
+    ) -> None:
+        self._lock = threading.RLock()
+        self.name = name
+        self.icon = icon
+        self._title = title
+        self.title_history: list[str] = []
+        self.menu = menu
+        self.update_menu_calls: int = 0
+        self.notifications: list[tuple[str, str | None]] = []
+        self.visible: bool = False
+        self.run_called: bool = False
+        self.stop_called: bool = False
+        self.on_update_menu = on_update_menu
+        self.on_run = on_run
+        self.update_menu_error = update_menu_error
+        self.title_error = title_error
+
+    @property
+    def title(self) -> str:
+        with self._lock:
+            return self._title
+
+    @title.setter
+    def title(self, value: str) -> None:
+        with self._lock:
+            if self.title_error is not None:
+                raise self.title_error
+            self._title = value
+            self.title_history.append(value)
+
+    def update_menu(self) -> None:
+        with self._lock:
+            self.update_menu_calls += 1
+            if self.update_menu_error is not None:
+                raise self.update_menu_error
+            cb = self.on_update_menu
+        if cb is not None:
+            cb(self)
+
+    def notify(self, message: str, title: str | None = None) -> None:
+        with self._lock:
+            self.notifications.append((message, title))
+
+    def run(self) -> None:
+        with self._lock:
+            self.run_called = True
+            self.visible = True
+            cb = self.on_run
+        if cb is not None:
+            cb(self)
+
+    def stop(self) -> None:
+        with self._lock:
+            self.stop_called = True
+            self.visible = False
+
+    @classmethod
+    def factory(
+        cls,
+        *,
+        on_create: Callable[[FakeTrayIcon], None] | None = None,
+        on_update_menu: Callable[[FakeTrayIcon], None] | None = None,
+        on_run: Callable[[FakeTrayIcon], None] | None = None,
+        update_menu_error: Exception | None = None,
+        title_error: Exception | None = None,
+        created: list[FakeTrayIcon] | None = None,
+    ) -> Callable[..., FakeTrayIcon]:
+        def _make_icon(
+            name: str = "Expedition33RPC",
+            icon: Any = None,
+            title: str = "",
+            menu: Any = None,
+        ) -> FakeTrayIcon:
+            fake_icon = cls(
+                name=name,
+                icon=icon,
+                title=title,
+                menu=menu,
+                on_update_menu=on_update_menu,
+                on_run=on_run,
+                update_menu_error=update_menu_error,
+                title_error=title_error,
+            )
+            if created is not None:
+                created.append(fake_icon)
+            if on_create is not None:
+                on_create(fake_icon)
+            return fake_icon
+
+        return _make_icon
 
 
 class HeadlessTrayHarness:
@@ -62,4 +170,4 @@ class HeadlessTrayHarness:
         item(self.icon)
 
 
-__all__ = ["HeadlessTrayHarness"]
+__all__ = ["FakeTrayIcon", "HeadlessTrayHarness"]

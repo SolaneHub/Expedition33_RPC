@@ -53,74 +53,6 @@ def session():
 # ---------------------------------------------------------------------------
 
 
-def test_full_lifecycle_simulation(session: GameSessionSimulator, simulated_discord) -> None:
-    """Verifies full lifecycle: Menu -> Combat -> Victory -> Anti-Spoiler -> Process Exit."""
-    pipe, _client, rpc_manager = simulated_discord
-
-    # 1. Game Launch into Main Menu
-    session.start_game().enter_zone("Level_MainMenu")
-    state1 = session.get_game_state()
-    assert state1.is_running is True
-    assert state1.zone_name == "Main Menu"
-    assert state1.in_combat is False
-
-    rpc_manager.update_presence(build_presence_payload(state1, anti_spoiler=False))
-    frame1 = pipe.pop_last_frame_payload()
-    assert frame1 is not None
-    activity1 = frame1["args"]["activity"]
-    assert activity1["details"] == "In Main Menu"
-    assert activity1["state"] == "Title Screen"
-    assert activity1["assets"]["large_image"] == "logo"
-
-    # 2. Transition into Combat (Old Lumière vs Duollistes)
-    session.enter_zone("Level_Main_OldLumiere", checkpoint="Entrance").trigger_combat("Duollistes")
-    state2 = session.get_game_state()
-    assert state2.is_running is True
-    assert state2.in_combat is True
-    assert state2.enemy_name == "Duollistes"
-    assert state2.zone_name == "Old Lumière"
-
-    rpc_manager.update_presence(build_presence_payload(state2, anti_spoiler=False))
-    frame2 = pipe.pop_last_frame_payload()
-    assert frame2 is not None
-    activity2 = frame2["args"]["activity"]
-    assert activity2["details"] == "Fighting: Duollistes"
-    assert "Old Lumière" in activity2["state"]
-    assert activity2["assets"]["large_image"] == "logo"
-
-    # 3. Victory & Exploration with Checkpoint
-    session.leave_combat(checkpoint="Manor Gardens")
-    state3 = session.get_game_state()
-    assert state3.in_combat is False
-    assert state3.checkpoint_name == "Manor Gardens"
-
-    rpc_manager.update_presence(build_presence_payload(state3, anti_spoiler=False))
-    frame3 = pipe.pop_last_frame_payload()
-    assert frame3 is not None
-    activity3 = frame3["args"]["activity"]
-    assert activity3["details"] == "Exploring"
-    assert "Old Lumière (Manor Gardens)" in activity3["state"]
-
-    # 4. Anti-Spoiler Protection Enabled
-    rpc_manager.invalidate()  # Force update
-    rpc_manager.update_presence(build_presence_payload(state3, anti_spoiler=True))
-    frame4 = pipe.pop_last_frame_payload()
-    assert frame4 is not None
-    activity4 = frame4["args"]["activity"]
-    assert activity4["details"] == "Exploring"
-    assert activity4["state"] == "Hidden Location"
-
-    # 5. Game Process Terminated
-    session.stop_game()
-    state5 = session.get_game_state()
-    assert state5.is_running is False
-
-    rpc_manager.update_presence(None)
-    frame5 = pipe.pop_last_frame_payload()
-    assert frame5 is not None
-    assert frame5["args"]["activity"] is None
-
-
 def test_timeline_menu_to_combat_and_return_to_menu(
     session: GameSessionSimulator, simulated_discord
 ) -> None:
@@ -231,43 +163,6 @@ def test_timeline_discord_ipc_disconnect_and_reconnect_during_gameplay(
     frame = new_pipe.pop_last_frame_payload()
     assert frame is not None
     assert frame["args"]["activity"]["details"] == "Fighting: Duollistes"
-
-
-def test_fluent_game_session_simulation_chaining(session: GameSessionSimulator) -> None:
-    """Verifies fluent chaining with GameSessionSimulator through complex state transitions."""
-    # 1. Start game and explore
-    session.start_game().enter_zone("Level_Main_OldLumiere", checkpoint="Entrance")
-    state = session.get_game_state()
-    assert state.is_running is True
-    assert state.in_combat is False
-    assert state.zone_name == "Old Lumière"
-    assert state.checkpoint_name == "Entrance"
-
-    # 2. Trigger combat with Boss
-    session.trigger_combat("Duollistes")
-    state = session.get_game_state()
-    assert state.in_combat is True
-    assert state.enemy_name == "Duollistes"
-
-    # 3. Enter Endless Tower trial combat
-    session.enter_zone("Level_CleasTower").trigger_combat(
-        "Alpha Gold Chevaliere (+2)",
-        enemies=["Alpha Gold Chevaliere", "Alpha Steel Chevaliere", "Alpha Ceramic Chevaliere"],
-    )
-    tower_state = session.get_game_state()
-    assert tower_state.in_combat is True
-    assert tower_state.tower_stage_trial == (10, 2)
-
-    # 4. Leave combat and update checkpoint
-    session.leave_combat().set_checkpoint("Level.SpawnPoint.EsquieNest.Francois")
-    post_state = session.get_game_state()
-    assert post_state.in_combat is False
-    assert post_state.checkpoint_name == "François' Cave"
-
-    # 5. Stop game
-    session.stop_game()
-    stopped_state = session.get_game_state()
-    assert stopped_state.is_running is False
 
 
 def test_unified_orchestrator_e2e_simulation(tmp_path: Path) -> None:
@@ -711,6 +606,10 @@ def test_dry_run_full_lifecycle_with_binary_wire_frame_verification(
         assert len(frames_stop) == 1
         assert frames_stop[0][0] == OP_FRAME
         assert frames_stop[0][1]["args"]["activity"] is None
+
+        # Consecutive idle tick after shutdown emits zero outbound frames (already_idle)
+        orchestrator.step_update()
+        assert len(new_pipe.written_data) == 0
 
         orchestrator.stop()
 

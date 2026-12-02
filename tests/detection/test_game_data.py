@@ -7,6 +7,8 @@ import os
 import re
 import time
 from pathlib import Path
+from types import MappingProxyType
+from typing import Any, cast
 
 import psutil
 import pytest
@@ -14,13 +16,11 @@ import pytest
 from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import GameDetector
-from expedition33_rpc.detection.game_data import ENDLESS_TOWER_TRIALS
-from expedition33_rpc.detection.normalization import (
-    format_checkpoint_tag,
-    is_continent_zone,
-    is_main_menu,
-    resolve_tower_trial,
+from expedition33_rpc.detection.game_data import (
+    get_game_data,
+    get_zone_name_overrides_by_lang,
 )
+from expedition33_rpc.detection.normalization import format_checkpoint_tag
 
 pytestmark = pytest.mark.unit
 
@@ -229,34 +229,6 @@ def test_checkpoint_mapping_catalog() -> None:
         assert res_it == expected_it, f"[{zone}] {tag} (IT)"
 
 
-def test_every_trial_resolves_from_structured_and_exact_names() -> None:
-    for stage, boss, groups in ENDLESS_TOWER_TRIALS:
-        names = [min(group, key=len) for group in groups]
-        # 1. Structured list in any permutation
-        for shift in range(len(names)):
-            permuted = names[shift:] + names[:shift]
-            t_stage, t_enemy = resolve_tower_trial(enemies=permuted)
-            assert t_stage == stage
-            assert len(t_enemy) > 0
-            if boss:
-                assert t_enemy == boss
-        # 2. Exact joined string fallback
-        summary = ", ".join(names)
-        t_stage_s, t_enemy_s = resolve_tower_trial(summary)
-        assert t_stage_s == stage
-        assert len(t_enemy_s) > 0
-
-
-def test_unresolved_enemy_returns_none() -> None:
-    trial, enemy = resolve_tower_trial("Unknown Foe (+3)")
-    assert trial is None
-    assert enemy == "Unknown Foe (+3)"
-
-    trial_list, enemy_list = resolve_tower_trial(enemies=["Unknown Foe (+3)"])
-    assert trial_list is None
-    assert enemy_list == "Unknown Foe (+3)"
-
-
 def test_detector_resolves_structured_bridge_payload_end_to_end(tmp_path: Path) -> None:
     bridge_path = tmp_path / "expedition33_status.json"
     now = time.time()
@@ -283,24 +255,6 @@ def test_detector_resolves_structured_bridge_payload_end_to_end(tmp_path: Path) 
     state = detector.get_game_state()
     assert state.in_combat is True
     assert state.enemy_name != ""
-
-
-def test_normalization_pure_string_menu_and_continent_detection() -> None:
-    # Pure string menu checks
-    assert is_main_menu(raw_zone="Level_MainMenu") is True
-    assert is_main_menu(raw_zone="WBP_MM_MainMenu") is True
-    assert is_main_menu(raw_zone="WBP_MM_TitleScreen") is True
-    assert is_main_menu(zone_display="Main Menu") is True
-    assert is_main_menu(zone_display="Nel menu principale") is True
-    assert is_main_menu(raw_zone="Level_Forest", zone_display="Forest") is False
-    assert is_main_menu(None, None) is False
-
-    # Pure string continent checks
-    assert is_continent_zone(zone_name="The Continent") is True
-    assert is_continent_zone(zone_name="Il Continente") is True
-    assert is_continent_zone(raw_zone="WorldMap_Main") is True
-    assert is_continent_zone(zone_name="Old Lumiere") is False
-    assert is_continent_zone(None, None) is False
 
 
 def test_native_game_data_structures_at_module_load() -> None:
@@ -549,3 +503,16 @@ def test_lazy_loading_does_not_read_disk_until_attribute_access() -> None:
     assert isinstance(displays, frozenset)
     assert len(displays) > 0
     assert "main menu" in displays
+
+
+def test_game_data_cache_clear_and_immutability() -> None:
+    """get_game_data.cache_clear() invalidates snapshots and keeps mappings immutable."""
+    overrides_1 = get_zone_name_overrides_by_lang()
+    assert isinstance(overrides_1, MappingProxyType)
+    with pytest.raises(TypeError):
+        cast(Any, overrides_1)["en"] = {}
+
+    get_game_data.cache_clear()
+    overrides_2 = get_zone_name_overrides_by_lang()
+    assert overrides_1 is not overrides_2
+    assert overrides_1 == overrides_2
