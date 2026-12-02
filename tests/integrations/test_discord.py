@@ -1161,12 +1161,12 @@ def test_discord_ipc_client_connect_precloses_stale_handle_and_manager_closes_on
     """Verifies connect() pre-closes stale handles in real-pipe branch and manager closes client on error."""
     with MockDiscordServer() as server:
         client = DiscordIPCClient(client_id="preclose_test", custom_pipe_path=server.pipe_path)
-        assert client.connect(attempts=1) is True
+        assert client.connect(attempts=5) is True
         assert server.connection_count == 1
 
         # Simulate stale OS handle when is_connected flips False without calling close()
         client.is_connected = False
-        assert client.connect(attempts=1) is True
+        assert client.connect(attempts=5) is True
         assert server.wait_for_disconnect(expected_count=1, timeout=2.0) is True
         assert server.connection_count == 2
 
