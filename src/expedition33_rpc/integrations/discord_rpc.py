@@ -102,6 +102,8 @@ class DiscordIPCClient:
         transport: IPCTransport | None = None,
         timeout: float = 2.0,
         monotonic_provider: Callable[[], float] | None = None,
+        sleeper: Callable[[float], None] | None = None,
+        is_stopping: Callable[[], bool] | None = None,
     ):
         self.client_id = client_id
         self.custom_pipe_path = custom_pipe_path
@@ -110,6 +112,8 @@ class DiscordIPCClient:
         self.monotonic_provider: Callable[[], float] = (
             monotonic_provider if monotonic_provider is not None else time.monotonic
         )
+        self._sleeper: Callable[[float], None] = sleeper if sleeper is not None else time.sleep
+        self._is_stopping: Callable[[], bool] | None = is_stopping
         self._pipe: IPCTransport | BinaryIO | None = None
         self._sock: Any = None
         self.is_connected: bool = False
@@ -139,16 +143,19 @@ class DiscordIPCClient:
                     candidates.append(candidate)
         return candidates
 
+    def _send_on_pipe(
+        self, pipe: IPCTransport | BinaryIO, opcode: int, payload: dict[str, Any]
+    ) -> None:
+        pipe.write(DiscordFrameCodec.encode(opcode, payload))
+
     def _send(self, opcode: int, payload: dict[str, Any]) -> None:
         with self._lock:
             if not self._pipe:
                 raise ConnectionError("Not connected to Discord IPC pipe")
-            self._pipe.write(DiscordFrameCodec.encode(opcode, payload))
+            self._send_on_pipe(self._pipe, opcode, payload)
 
-    def _read_exact(self, n: int) -> bytes:
-        """Reads exactly n bytes from the underlying pipe/socket stream, handling chunked delivery and timeouts."""
-        if not self._pipe:
-            raise ConnectionError("Not connected to Discord IPC pipe")
+    def _read_exact_from_pipe(self, pipe: IPCTransport | BinaryIO, n: int) -> bytes:
+        """Reads exactly n bytes from the given pipe/socket stream, handling chunked delivery and timeouts."""
         buf = bytearray()
         deadline = self.monotonic_provider() + self.timeout
         while len(buf) < n:
@@ -158,106 +165,143 @@ class DiscordIPCClient:
             remaining = n - len(buf)
             remaining_time = max(0.0, deadline - now)
             if not platform.peek_named_pipe_ready(
-                self._pipe,
+                pipe,
                 timeout=remaining_time,
                 monotonic_provider=self.monotonic_provider,
             ):
                 raise TimeoutError(f"Discord IPC read timed out after {self.timeout}s")
 
-            chunk = self._pipe.read(remaining)
+            chunk = pipe.read(remaining)
             if not chunk:
                 raise ConnectionError("Incomplete IPC stream received from Discord")
             buf.extend(chunk)
         return bytes(buf)
 
+    def _read_exact(self, n: int) -> bytes:
+        """Reads exactly n bytes from the underlying pipe/socket stream, handling chunked delivery and timeouts."""
+        if not self._pipe:
+            raise ConnectionError("Not connected to Discord IPC pipe")
+        return self._read_exact_from_pipe(self._pipe, n)
+
+    def _recv_from_pipe(self, pipe: IPCTransport | BinaryIO) -> tuple[int, dict[str, Any]]:
+        while True:
+            header = self._read_exact_from_pipe(pipe, DiscordFrameCodec.HEADER_SIZE)
+            _op, length = DiscordFrameCodec.decode_header(header)
+            if length > DiscordFrameCodec.MAX_FRAME_LENGTH:
+                raise ValueError(
+                    f"Discord IPC frame length {length} exceeds maximum allowed "
+                    f"{DiscordFrameCodec.MAX_FRAME_LENGTH}"
+                )
+            body = self._read_exact_from_pipe(pipe, length)
+            op, payload = DiscordFrameCodec.decode(header + body)
+
+            if op == OP_PING:
+                self._send_on_pipe(pipe, OP_PONG, payload)
+                continue
+
+            if op == OP_CLOSE:
+                raise ConnectionError("Discord closed IPC connection")
+
+            return op, payload
+
     def _recv(self) -> tuple[int, dict[str, Any]]:
         with self._lock:
-            while True:
-                header = self._read_exact(DiscordFrameCodec.HEADER_SIZE)
-                _op, length = DiscordFrameCodec.decode_header(header)
-                if length > DiscordFrameCodec.MAX_FRAME_LENGTH:
-                    raise ValueError(
-                        f"Discord IPC frame length {length} exceeds maximum allowed "
-                        f"{DiscordFrameCodec.MAX_FRAME_LENGTH}"
-                    )
-                body = self._read_exact(length)
-                op, payload = DiscordFrameCodec.decode(header + body)
+            if not self._pipe:
+                raise ConnectionError("Not connected to Discord IPC pipe")
+            try:
+                return self._recv_from_pipe(self._pipe)
+            except ConnectionError:
+                self.close()
+                raise
 
-                if op == OP_PING:
-                    self._send(OP_PONG, payload)
-                    continue
-
-                if op == OP_CLOSE:
-                    self.close()
-                    raise ConnectionError("Discord closed IPC connection")
-
-                return op, payload
+    @staticmethod
+    def _close_handles(pipe: IPCTransport | BinaryIO | None, sock: Any) -> None:
+        if pipe is not None:
+            with contextlib.suppress(Exception):
+                pipe.close()
+        if sock is not None:
+            with contextlib.suppress(Exception):
+                sock.close()
 
     def connect(self, attempts: int | None = None) -> bool:
-        """Attempts connection and protocol handshake with Discord IPC."""
+        """Attempts connection and protocol handshake with Discord IPC without holding locks during I/O."""
         with self._lock:
             if self.is_connected:
                 return True
+            transport = self._transport
+            stale_pipe = self._pipe
+            stale_sock = self._sock
+            self._pipe = None
+            self._sock = None
 
-            if self._transport is not None:
+        self._close_handles(stale_pipe, stale_sock)
+
+        if transport is not None:
+            try:
+                self._send_on_pipe(transport, OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
+                op, resp = self._recv_from_pipe(transport)
+                if op == OP_FRAME and (resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH"):
+                    with self._lock:
+                        if self.is_connected:
+                            return True
+                        self._pipe = transport
+                        self.is_connected = True
+                        return True
+            except Exception:
+                pass
+            self._close_handles(transport, None)
+            return False
+
+        num_attempts = attempts if attempts is not None else (5 if self.custom_pipe_path else 1)
+        candidate_paths = self._candidate_pipe_paths()
+
+        for path in candidate_paths:
+            for attempt in range(num_attempts):
+                if self._is_stopping is not None and self._is_stopping():
+                    return False
+                should_sleep = False
+                sock: Any = None
+                pipe: IPCTransport | BinaryIO | None = None
                 try:
-                    self._pipe = self._transport
-                    # Handshake
-                    self._send(OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
-                    op, resp = self._recv()
+                    opened: Any = platform.open_discord_pipe(path, timeout=self.timeout)
+                    if hasattr(opened, "makefile"):
+                        sock = opened
+                        pipe = opened.makefile("rwb", buffering=0)
+                    else:
+                        pipe = opened
+                    if pipe is None:
+                        raise ConnectionError("Failed to open Discord IPC pipe")
+
+                    self._send_on_pipe(pipe, OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
+                    op, resp = self._recv_from_pipe(pipe)
                     if op == OP_FRAME and (
                         resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH"
                     ):
-                        self.is_connected = True
-                        return True
-                    self.close()
-                    return False
+                        with self._lock:
+                            if self._is_stopping is not None and self._is_stopping():
+                                connect_result = False
+                            elif self.is_connected:
+                                connect_result = True
+                            else:
+                                self._pipe = pipe
+                                self._sock = sock
+                                self.is_connected = True
+                                return True
+                        self._close_handles(pipe, sock)
+                        return connect_result
+                    self._close_handles(pipe, sock)
+                except (OSError, ValueError, ConnectionError):
+                    self._close_handles(pipe, sock)
+                    should_sleep = attempt < num_attempts - 1
                 except Exception:
-                    self.close()
-                    return False
+                    self._close_handles(pipe, sock)
+                    raise
+                if should_sleep:
+                    if self._is_stopping is not None and self._is_stopping():
+                        return False
+                    self._sleeper(0.025)
 
-            if self._pipe is not None or self._sock is not None:
-                self.close()
-
-            num_attempts = attempts if attempts is not None else (5 if self.custom_pipe_path else 1)
-            for path in self._candidate_pipe_paths():
-                for attempt in range(num_attempts):
-                    sock: Any = None
-                    try:
-                        opened: Any = platform.open_discord_pipe(path, timeout=self.timeout)
-                        if hasattr(opened, "makefile"):
-                            sock = opened
-                            pipe: IPCTransport | BinaryIO = opened.makefile("rwb", buffering=0)
-                            self._sock = sock
-                        else:
-                            pipe = opened
-                        self._pipe = pipe
-
-                        # Handshake
-                        self._send(OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
-                        op, resp = self._recv()
-                        if op == OP_FRAME and (
-                            resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH"
-                        ):
-                            self.is_connected = True
-                            return True
-                        self.close()
-                    except (OSError, ValueError, ConnectionError):
-                        if sock is not None:
-                            with contextlib.suppress(Exception):
-                                sock.close()
-                        self.close()
-                        if attempt < num_attempts - 1:
-                            time.sleep(0.025)
-                        continue
-                    except Exception:
-                        if sock is not None:
-                            with contextlib.suppress(Exception):
-                                sock.close()
-                        self.close()
-                        raise
-
-            return False
+        return False
 
     def close(self) -> None:
         """Closes the active IPC pipe and resets state."""

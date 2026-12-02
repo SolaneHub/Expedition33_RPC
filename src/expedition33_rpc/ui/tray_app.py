@@ -42,6 +42,8 @@ class ExpeditionTrayApp:
         self,
         orchestrator: AppOrchestrator | None = None,
         folder_picker: Callable[[], str | None] | None = None,
+        exit_join_timeout: float = 1.0,
+        icon_factory: Callable[..., Any] | None = None,
     ) -> None:
         self._menu_lock = threading.Lock()
         self._tray_workers_lock = threading.Lock()
@@ -51,6 +53,8 @@ class ExpeditionTrayApp:
         self._menu_state_seq: int = 0
         self._applied_menu_seq: int = 0
         self._folder_picker: Callable[[], str | None] | None = folder_picker
+        self._exit_join_timeout: float = exit_join_timeout
+        self._icon_factory: Callable[..., Any] | None = icon_factory
 
         self.orchestrator = orchestrator if orchestrator is not None else AppOrchestrator()
         self._unsubscribe_state: Callable[[], None] | None = (
@@ -235,7 +239,7 @@ class ExpeditionTrayApp:
         current = threading.current_thread()
         pending = [w for w in workers if w.is_alive() and w is not current]
         if pending:
-            deadline = self.orchestrator.monotonic_provider() + 1.0
+            deadline = self.orchestrator.monotonic_provider() + self._exit_join_timeout
             for worker in pending:
                 remaining = max(0.0, deadline - self.orchestrator.monotonic_provider())
                 with contextlib.suppress(Exception):
@@ -268,12 +272,21 @@ class ExpeditionTrayApp:
 
     def run(self) -> None:
         img = self.get_icon_image()
-        self.icon = pystray.Icon(
-            name="Expedition33RPC",
-            icon=img,
-            title="Expedition 33 Discord RPC",
-            menu=self.create_menu(),
-        )
+        menu = self.create_menu()
+        if self._icon_factory is not None:
+            self.icon = self._icon_factory(
+                name="Expedition33RPC",
+                icon=img,
+                title="Expedition 33 Discord RPC",
+                menu=menu,
+            )
+        else:
+            self.icon = pystray.Icon(
+                name="Expedition33RPC",
+                icon=img,
+                title="Expedition 33 Discord RPC",
+                menu=menu,
+            )
         self.orchestrator.start()
         if self.icon is not None:
             self.icon.run()

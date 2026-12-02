@@ -194,7 +194,20 @@ class GameState:
         )
 
 
-_DEFAULT_BRIDGE: Any = object()
+@dataclass(frozen=True, slots=True)
+class DetectorConfig:
+    """Lightweight configuration and dependency bundle for GameDetector."""
+
+    timer_tracker: ZoneTimerTracker | None = None
+    bridge_provider: BridgeProviderProtocol | None = None
+    process_scanner: Callable[[], Iterable[ProcessLike]] | None = None
+    target_process_names: Iterable[str] | str | None = None
+    game_user_settings_path: Path | str | None = None
+    idle_poll_interval: float = 5.0
+    monotonic_provider: Callable[[], float] | None = None
+    epoch_provider: Callable[[], float] | None = None
+    save_reader: SaveReaderProtocol | None = None
+    steam_resolver: SteamCompatResolver | None = None
 
 
 class GameDetector:
@@ -212,7 +225,20 @@ class GameDetector:
         epoch_provider: Callable[[], float] | None = None,
         save_reader: SaveReaderProtocol | None = None,
         steam_resolver: SteamCompatResolver | None = None,
+        *,
+        config: DetectorConfig | None = None,
     ):
+        if config is not None:
+            timer_tracker = config.timer_tracker
+            bridge_provider = config.bridge_provider
+            process_scanner = config.process_scanner
+            target_process_names = config.target_process_names
+            game_user_settings_path = config.game_user_settings_path
+            idle_poll_interval = config.idle_poll_interval
+            monotonic_provider = config.monotonic_provider
+            epoch_provider = config.epoch_provider
+            save_reader = config.save_reader
+            steam_resolver = config.steam_resolver
         self.cached_pid: int | None = None
         self._cached_create_time: float | None = None
         self.game_exe_path: str | None = None
@@ -254,6 +280,11 @@ class GameDetector:
             monotonic_provider=self.monotonic_provider,
             game_user_settings_path=game_user_settings_path,
         )
+
+    @classmethod
+    def from_config(cls, config: DetectorConfig) -> GameDetector:
+        """Constructs a GameDetector from a DetectorConfig bundle."""
+        return cls(config=config)
 
     @property
     def exe_path(self) -> str | None:
