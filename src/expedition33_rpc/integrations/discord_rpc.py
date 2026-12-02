@@ -314,8 +314,7 @@ class DiscordIPCClient:
                 _op, resp = self._recv()
                 if isinstance(resp, dict) and resp.get("evt") == "ERROR":
                     logger.error("Discord IPC SET_ACTIVITY error: %s", resp.get("data", resp))
-                    if self._transport is None:
-                        self.close()
+                    self.close()
                     return False
                 return True
             except Exception:
@@ -338,8 +337,7 @@ class DiscordIPCClient:
                 _op, resp = self._recv()
                 if isinstance(resp, dict) and resp.get("evt") == "ERROR":
                     logger.error("Discord IPC clear_activity error: %s", resp.get("data", resp))
-                    if self._transport is None:
-                        self.close()
+                    self.close()
                     return False
                 return True
             except Exception:

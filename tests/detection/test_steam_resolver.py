@@ -11,7 +11,6 @@ from tests.harness.fake_process import FakeProcess
 
 from expedition33_rpc.detection.steam_resolver import (
     DEFAULT_STEAM_APP_ID,
-    STANDARD_LINUX_STEAM_ROOTS,
     STEAM_REGISTRY_SUBKEYS,
     SteamCompatResolver,
 )
@@ -23,7 +22,6 @@ pytestmark = pytest.mark.unit
 def test_steam_resolver_defaults() -> None:
     assert DEFAULT_STEAM_APP_ID == "1903340"
     assert SteamCompatResolver.DEFAULT_STEAM_APP_ID == "1903340"
-    assert len(STANDARD_LINUX_STEAM_ROOTS) == 4
     assert len(STEAM_REGISTRY_SUBKEYS) == 3
 
 
@@ -43,16 +41,14 @@ def test_steam_resolver_windows_registry(tmp_path: Path) -> None:
 
 
 def test_steam_resolver_linux_standard_roots(tmp_path: Path) -> None:
-    fake_home = tmp_path / "home" / "deck"
+    fake_home = tmp_path / "home" / "user"
     resolver = SteamCompatResolver(
         is_windows=False,
         home_dir=fake_home,
         winreg_module=None,
     )
     roots = resolver.get_steam_roots(existing_only=False)
-    assert len(roots) == 4
-    assert roots[0] == fake_home / ".local" / "share" / "Steam"
-    assert roots[1] == fake_home / ".steam" / "steam"
+    assert roots == []
 
 
 def test_steam_resolver_vdf_parsing(tmp_path: Path) -> None:
@@ -78,26 +74,8 @@ def test_steam_resolver_vdf_parsing(tmp_path: Path) -> None:
     assert libs[1] == lib2
 
 
-def test_steam_resolver_proton_prefixes_and_env(tmp_path: Path) -> None:
-    fake_home = tmp_path / "home" / "deck"
-    compat_data = tmp_path / "compat_override"
-    wine_pfx = tmp_path / "wine_pfx"
-
-    resolver = SteamCompatResolver(
-        app_id="1903340",
-        is_windows=False,
-        home_dir=fake_home,
-        environ={"STEAM_COMPAT_DATA_PATH": str(compat_data), "WINEPREFIX": str(wine_pfx)},
-        winreg_module=None,
-    )
-    prefixes = resolver.get_proton_prefixes()
-    assert prefixes[0] == compat_data / "pfx"
-    assert prefixes[1] == wine_pfx
-    assert any("1903340" in str(p) for p in prefixes[2:])
-
-
 def test_steam_resolver_candidates(tmp_path: Path) -> None:
-    fake_home = tmp_path / "home" / "deck"
+    fake_home = tmp_path / "home" / "user"
     resolver = SteamCompatResolver(is_windows=False, home_dir=fake_home, winreg_module=None)
 
     telemetry = resolver.resolve_telemetry_candidates()
@@ -112,9 +90,6 @@ def test_steam_resolver_candidates(tmp_path: Path) -> None:
 
 def test_steam_resolver_instance_methods() -> None:
     resolver = SteamCompatResolver(app_id="1903340")
-    pfx_list = resolver.get_proton_prefixes()
-    assert isinstance(pfx_list, list)
-
     candidates = resolver.resolve_telemetry_candidates()
     assert isinstance(candidates, list)
     assert len(candidates) > 0
@@ -209,39 +184,8 @@ def test_steam_resolver_permission_error_handling(tmp_path: Path) -> None:
         assert libs == []
 
 
-def test_steam_resolver_proton_sd_card_via_libraryfolders_vdf(tmp_path: Path) -> None:
-    """Verifies Proton prefix discovery on an external SD card library via libraryfolders.vdf."""
-    fake_home = tmp_path / "home" / "deck"
-    steam_root = fake_home / ".local" / "share" / "Steam"
-    steamapps = steam_root / "steamapps"
-    steamapps.mkdir(parents=True)
-
-    sd_library = tmp_path / "run" / "media" / "mmcblk0p1" / "SteamLibrary"
-    sd_pfx = sd_library / "steamapps" / "compatdata" / "1903340" / "pfx"
-    sd_pfx.mkdir(parents=True)
-
-    vdf_file = steamapps / "libraryfolders.vdf"
-    vdf_file.write_text(
-        f'"libraryfolders"\n{{\n\t"0"\n\t{{\n\t\t"path"\t\t"{steam_root}"\n\t}}\n\t"1"\n\t{{\n\t\t"path"\t\t"{sd_library}"\n\t}}\n}}\n',
-        encoding="utf-8",
-    )
-
-    resolver = SteamCompatResolver(
-        app_id="1903340",
-        is_windows=False,
-        home_dir=fake_home,
-        environ={},
-        winreg_module=None,
-    )
-    prefixes = resolver.get_proton_prefixes()
-    assert sd_pfx in prefixes
-
-
-def test_steam_resolver_windows_environ_purity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_steam_resolver_windows_environ_purity(tmp_path: Path) -> None:
     """Verifies self._environ isolation and purity on simulated Windows."""
-    monkeypatch.setenv("STEAM_COMPAT_DATA_PATH", "/leaked/from/os/environ")
     injected_env = {"LOCALAPPDATA": str(tmp_path / "LocalAppData")}
     resolver = SteamCompatResolver(
         is_windows=True,
@@ -249,8 +193,4 @@ def test_steam_resolver_windows_environ_purity(
         winreg_module=None,
     )
     assert resolver._environ == injected_env
-    assert resolver._environ is not injected_env or resolver._environ["LOCALAPPDATA"] == str(
-        tmp_path / "LocalAppData"
-    )
-    prefixes = resolver.get_proton_prefixes()
-    assert all("leaked" not in str(p) for p in prefixes)
+    assert resolver._environ["LOCALAPPDATA"] == str(tmp_path / "LocalAppData")

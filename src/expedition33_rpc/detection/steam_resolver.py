@@ -1,4 +1,4 @@
-"""Single Source of Truth for Steam, Proton, and Wine path and prefix resolution."""
+"""Single Source of Truth for Steam path and library folder resolution."""
 
 from __future__ import annotations
 
@@ -15,13 +15,6 @@ from expedition33_rpc.detection.game_data import TARGET_PROCESS_NAMES
 
 DEFAULT_STEAM_APP_ID: str = "1903340"
 
-STANDARD_LINUX_STEAM_ROOTS: tuple[str, ...] = (
-    ".local/share/Steam",
-    ".steam/steam",
-    ".steam/root",
-    ".var/app/com.valvesoftware.Steam/.local/share/Steam",
-)
-
 STEAM_REGISTRY_SUBKEYS: tuple[tuple[str, str], ...] = (
     ("HKEY_CURRENT_USER", r"Software\Valve\Steam"),
     ("HKEY_LOCAL_MACHINE", r"SOFTWARE\WOW6432Node\Valve\Steam"),
@@ -30,7 +23,7 @@ STEAM_REGISTRY_SUBKEYS: tuple[tuple[str, str], ...] = (
 
 
 class SteamCompatResolver:
-    """Pure, testable single-source-of-truth resolver for Steam, Proton, Wine prefixes, and library folders."""
+    """Pure, testable single-source-of-truth resolver for Steam paths and library folders."""
 
     DEFAULT_STEAM_APP_ID: str = DEFAULT_STEAM_APP_ID
 
@@ -89,7 +82,7 @@ class SteamCompatResolver:
         )
 
     def get_steam_roots(self, existing_only: bool = False) -> list[Path]:
-        """Resolves root Steam installation paths across Windows registry or Linux/SteamOS roots."""
+        """Resolves root Steam installation paths from the Windows registry."""
         roots: list[Path] = []
         if self._winreg_module is not None:
             for hkey_attr, subkey in STEAM_REGISTRY_SUBKEYS:
@@ -103,13 +96,6 @@ class SteamCompatResolver:
                     p = Path(os.path.normpath(val))
                     if not existing_only or os.path.isdir(p):
                         roots.append(p)
-
-        # Non-Windows / Linux / Steam Deck standard roots
-        if not roots and not self._is_windows:
-            for rel in STANDARD_LINUX_STEAM_ROOTS:
-                p = self._home_dir / rel
-                if not existing_only or os.path.isdir(p):
-                    roots.append(p)
 
         return self._dedupe_paths(roots)
 
@@ -150,38 +136,6 @@ class SteamCompatResolver:
 
         return self._dedupe_paths(libraries)
 
-    def get_proton_prefixes(self) -> list[Path]:
-        """Resolves Proton / Wine prefix directories (the 'pfx' folder) ordered by priority:
-
-        1. STEAM_COMPAT_DATA_PATH override -> <val>/pfx
-        2. WINEPREFIX override -> <val>
-        3. Standard Linux Steam roots -> <root>/steamapps/compatdata/<app_id>/pfx
-        """
-        prefixes: list[Path] = []
-
-        # 1. STEAM_COMPAT_DATA_PATH
-        env_compat = self._environ.get("STEAM_COMPAT_DATA_PATH")
-        if env_compat:
-            prefixes.append(Path(env_compat) / "pfx")
-
-        # 2. WINEPREFIX
-        env_wine = self._environ.get("WINEPREFIX")
-        if env_wine:
-            prefixes.append(Path(env_wine))
-
-        # 3. Standard Linux Steam roots & secondary Steam libraries (e.g. SD card)
-        if not self._is_windows:
-            for root in self.get_steam_roots(existing_only=False):
-                prefixes.append(root / "steamapps" / "compatdata" / self.app_id / "pfx")
-            for lib in self.get_steam_libraries():
-                prefixes.append(lib / "steamapps" / "compatdata" / self.app_id / "pfx")
-
-        return self._dedupe_paths(prefixes)
-
-    def get_prefix_user_roots(self) -> list[Path]:
-        """Returns candidate 'drive_c/users/steamuser' paths for each Proton/Wine prefix."""
-        return [pfx / "drive_c" / "users" / "steamuser" for pfx in self.get_proton_prefixes()]
-
     def resolve_telemetry_candidates(self) -> list[str]:
         """Returns candidate paths for the expedition33_status.json / rpc_status.json telemetry files."""
         if self._is_windows:
@@ -190,14 +144,7 @@ class SteamCompatResolver:
                 self._expand_win_env(r"%LOCALAPPDATA%\Sandfall\rpc_status.json"),
             ]
 
-        paths: list[str] = []
-        for user_root in self.get_prefix_user_roots():
-            paths.append(str(user_root / "Temp" / "expedition33_status.json"))
-            paths.append(str(user_root / "AppData" / "Local" / "Sandfall" / "rpc_status.json"))
-
-        paths.append("/tmp/expedition33_status.json")
-
-        return self._dedupe_str_paths(paths)
+        return ["/tmp/expedition33_status.json"]
 
     def resolve_config_candidates(self) -> list[str]:
         """Returns candidate paths for GameUserSettings.ini."""
@@ -211,13 +158,7 @@ class SteamCompatResolver:
                 ),
             ]
 
-        paths: list[str] = []
-        for user_root in self.get_prefix_user_roots():
-            sandfall_saved = user_root / "AppData" / "Local" / "Sandfall" / "Saved" / "Config"
-            paths.append(str(sandfall_saved / "Windows" / "GameUserSettings.ini"))
-            paths.append(str(sandfall_saved / "WindowsNoEditor" / "GameUserSettings.ini"))
-
-        paths.append(
+        return [
             str(
                 self._home_dir
                 / ".config"
@@ -227,9 +168,7 @@ class SteamCompatResolver:
                 / "Windows"
                 / "GameUserSettings.ini"
             )
-        )
-
-        return self._dedupe_str_paths(paths)
+        ]
 
     def resolve_save_games_candidates(self) -> list[str]:
         """Returns candidate paths for the SaveGames directory."""
@@ -238,13 +177,7 @@ class SteamCompatResolver:
                 self._expand_win_env(r"%LOCALAPPDATA%\Sandfall\Saved\SaveGames"),
             ]
 
-        paths: list[str] = []
-        for user_root in self.get_prefix_user_roots():
-            paths.append(str(user_root / "AppData" / "Local" / "Sandfall" / "Saved" / "SaveGames"))
-
-        paths.append(str(self._home_dir / ".config" / "Sandfall" / "Saved" / "SaveGames"))
-
-        return self._dedupe_str_paths(paths)
+        return [str(self._home_dir / ".config" / "Sandfall" / "Saved" / "SaveGames")]
 
     def resolve_telemetry_file_path(self, custom_path: str | None = None) -> str:
         """Finds the first existing telemetry file, or returns the most likely candidate path."""
@@ -319,7 +252,6 @@ class SteamCompatResolver:
 
 __all__ = [
     "DEFAULT_STEAM_APP_ID",
-    "STANDARD_LINUX_STEAM_ROOTS",
     "STEAM_REGISTRY_SUBKEYS",
     "SteamCompatResolver",
 ]
