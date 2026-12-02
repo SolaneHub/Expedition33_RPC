@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.8.1] - 2026-12-02
+
+### Discord IPC Hardening & Configuration Bundles
+- **Lock-Free IPC Connect & Handle Leak Fix (`integrations.discord_rpc`, `core.orchestrator`, `detection.detector`, `ui.tray_app`)**:
+  - Decoupled `DiscordIPCClient.connect()` from holding the lock across blocking I/O and fixed a handle leak on concurrent connect/close races.
+  - Introduced `OrchestratorConfig`, `OrchestratorDeps`, and `DetectorConfig` bundles and pruned the dead sentinel.
+
+### Test Suite Consolidation & PR SLA Restoration
+- **Behavioral Harnesses & Lua Runtime Gate (`tests/harness/`, `tests/core/`, `tests/detection/`, `tests/integrations/`, `tests/ui/`, `tests/e2e/`, `tests/ci/`)**:
+  - Consolidated behavioral test suites, enforced the `REQUIRE_LUA_RUNTIME=1` gate, and restored `--tier pr` SLA compliance.
+
+### CI Matrix & Workflow Improvements
+- **Pure-Python Checks, Lua CI & Windows Soak (`.github/workflows/ci.yml`, `tools/run_matrix.py`, `tools/verify_game_data.py`, `tests/unit/test_run_matrix.py`)**:
+  - Added Lua CI runtime and Windows soak verification, replaced the `npx prettier` check with a pure-Python check, and removed the orphan `tools/generate_discord_preview.py` script.
+
+### Architecture Documentation
+- **Docs Alignment (`AGENTS.md`, `ARCHITECTURE.md`)**:
+  - Aligned `AGENTS.md` and `ARCHITECTURE.md` with Lua write semantics and the release verification matrix.
+
 ## [v2.8.0] - 2026-12-02
 
 ### Windows-Only Runtime & Discord Error Handling
