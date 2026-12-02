@@ -582,11 +582,17 @@ def test_peek_named_pipe_ready_cross_platform_and_handles() -> None:
         fake_kernel32.avail_bytes = 42
         assert peek_named_pipe_ready(999, timeout=0.1) is True
 
-        # 5. Handle with 0 bytes available returns False on timeout
+        # 5. Handle with 0 bytes available returns False on timeout (deterministic monotonic clock)
         fake_kernel32.avail_bytes = 0
-        start = time.perf_counter()
-        assert peek_named_pipe_ready(999, timeout=0.03) is False
-        assert time.perf_counter() - start >= 0.02
+        clock = [100.0]
+
+        def _fake_mono() -> float:
+            val = clock[0]
+            clock[0] += 0.01
+            return val
+
+        assert peek_named_pipe_ready(999, timeout=0.03, monotonic_provider=_fake_mono) is False
+        assert clock[0] >= 100.03
 
 
 # ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -181,7 +182,8 @@ def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
             env.update(step.env_overrides)
 
         step_start = time.monotonic()
-        proc = subprocess.run(step.command, env=env)
+        executable = shutil.which(step.command[0]) or step.command[0]
+        proc = subprocess.run([executable, *step.command[1:]], env=env)
         step_elapsed = time.monotonic() - step_start
 
         passed = proc.returncode == 0
