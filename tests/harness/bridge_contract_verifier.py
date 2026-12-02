@@ -304,7 +304,7 @@ write_status(true, 'Duollistes "Alpha" \\\\ Test\\nLine2', 'Old Lumiere', 'Entra
         # Render template with escaped strings, empty array, and nulls
         rendered = template % (
             "true",
-            '"Duollistes \\"Alpha\\" \\\\ Test\\nLine2"',
+            json.dumps('Duollistes "Alpha" \\ Test\nLine2'),
             "[]",
             '"Old Lumiere"',
             '"Level_Main_OldLumiere"',
