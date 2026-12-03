@@ -41,8 +41,19 @@ def test_tier_step_hierarchy_and_commands() -> None:
     soak_steps = get_steps_for_tier("soak")
 
     assert len(fast_steps) == 4
-    assert pr_steps[: len(fast_steps)] == fast_steps
-    assert release_steps[: len(pr_steps)] == pr_steps
+    assert len(pr_steps) == 5
+    assert len(release_steps) == 7
+
+    # Verify consolidated pytest invocation per tier
+    for tier_steps, expected_expr in [
+        (fast_steps, "unit"),
+        (pr_steps, "unit or integration"),
+        (release_steps, "unit or integration or ci"),
+        (soak_steps, "soak"),
+    ]:
+        pytest_steps = [s for s in tier_steps if Path(s.command[0]).stem == "pytest"]
+        assert len(pytest_steps) == 1
+        assert pytest_steps[0].command[-2:] == ["-m", expected_expr]
 
     # Verify PYSTRAY_BACKEND=dummy on pytest and smoke-test steps
     for step in release_steps:
@@ -50,8 +61,6 @@ def test_tier_step_hierarchy_and_commands() -> None:
             assert step.env_overrides == {"PYSTRAY_BACKEND": "dummy"}
         assert "npx" not in step.command
         assert "prettier" not in step.command
-
-    assert any("soak" in step.command for step in soak_steps)
 
 
 @pytest.mark.unit
@@ -117,7 +126,7 @@ def test_resolve_tool_command_fallbacks(tmp_path: Path) -> None:
 @pytest.mark.unit
 def test_run_tier_strict_sla_enforced() -> None:
     step = MatrixStep("Dummy Step", ["python", "--version"])
-    completed = MagicMock(returncode=0)
+    completed = MagicMock(returncode=0, stdout="", stderr="")
 
     with (
         patch("tools.run_matrix.get_steps_for_tier", return_value=[step]),
@@ -132,3 +141,35 @@ def test_run_tier_strict_sla_enforced() -> None:
         patch("tools.run_matrix.time.monotonic", side_effect=[0.0, 1.0, 1.5, 2.0]),
     ):
         assert run_tier("fast", strict_sla=True) == 0
+
+
+@pytest.mark.unit
+def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    steps = [
+        MatrixStep("Step A", ["python", "-c", "a"]),
+        MatrixStep("Step B", ["python", "-c", "b"]),
+        MatrixStep("Step C", ["python", "-c", "c"]),
+    ]
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> MagicMock:
+        if cmd[-1] == "b":
+            return MagicMock(returncode=2, stdout="out-b\n", stderr="err-b\n")
+        if cmd[-1] == "c":
+            return MagicMock(returncode=3, stdout="out-c\n", stderr="")
+        return MagicMock(returncode=0, stdout="out-a\n", stderr="")
+
+    with (
+        patch("tools.run_matrix.get_steps_for_tier", return_value=steps),
+        patch("tools.run_matrix.subprocess.run", side_effect=fake_run),
+    ):
+        rc = run_tier("fast", strict_sla=False)
+
+    assert rc == 2
+    captured = capsys.readouterr()
+    pos_a = captured.out.index("Step A")
+    pos_b = captured.out.index("Step B")
+    pos_c = captured.out.index("Step C")
+    assert pos_a < pos_b < pos_c
+    assert "err-b" in captured.err

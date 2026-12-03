@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,23 +71,13 @@ def resolve_tool_command(tool: str, *args: str) -> list[str]:
     return ["uv", "run", tool, *args]
 
 
-_FAST_STEPS: list[MatrixStep] = [
+_COMMON_CHECKS: list[MatrixStep] = [
     MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check")),
     MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check")),
     MatrixStep("Pyright Type Check", resolve_tool_command("pyright")),
-    MatrixStep(
-        "Unit Tests",
-        resolve_tool_command("pytest", "-m", "unit"),
-        env_overrides={"PYSTRAY_BACKEND": "dummy"},
-    ),
 ]
 
 _PR_EXTRA_STEPS: list[MatrixStep] = [
-    MatrixStep(
-        "Integration Tests",
-        resolve_tool_command("pytest", "-m", "integration"),
-        env_overrides={"PYSTRAY_BACKEND": "dummy"},
-    ),
     MatrixStep(
         "Bridge Zip Check",
         resolve_tool_command("python", "tools/build_bridge_zip.py", "--check"),
@@ -94,11 +85,6 @@ _PR_EXTRA_STEPS: list[MatrixStep] = [
 ]
 
 _RELEASE_EXTRA_STEPS: list[MatrixStep] = [
-    MatrixStep(
-        "CI Tests",
-        resolve_tool_command("pytest", "-m", "ci"),
-        env_overrides={"PYSTRAY_BACKEND": "dummy"},
-    ),
     MatrixStep(
         "Verify Game Data",
         resolve_tool_command("python", "tools/verify_game_data.py"),
@@ -119,15 +105,33 @@ _SOAK_STEPS: list[MatrixStep] = [
 ]
 
 
+def _pytest_step(name: str, marker_expr: str) -> MatrixStep:
+    """Build a consolidated pytest MatrixStep for a given marker expression."""
+    return MatrixStep(
+        name,
+        resolve_tool_command("pytest", "-m", marker_expr),
+        env_overrides={"PYSTRAY_BACKEND": "dummy"},
+    )
+
+
 def get_steps_for_tier(tier: TierName) -> list[MatrixStep]:
     """Return the ordered list of MatrixStep objects for the given tier."""
     match tier:
         case "fast":
-            return list(_FAST_STEPS)
+            return [*_COMMON_CHECKS, _pytest_step("Unit Tests", "unit")]
         case "pr":
-            return [*_FAST_STEPS, *_PR_EXTRA_STEPS]
+            return [
+                *_COMMON_CHECKS,
+                _pytest_step("Unit & Integration Tests", "unit or integration"),
+                *_PR_EXTRA_STEPS,
+            ]
         case "release":
-            return [*_FAST_STEPS, *_PR_EXTRA_STEPS, *_RELEASE_EXTRA_STEPS]
+            return [
+                *_COMMON_CHECKS,
+                _pytest_step("Unit, Integration & CI Tests", "unit or integration or ci"),
+                *_PR_EXTRA_STEPS,
+                *_RELEASE_EXTRA_STEPS,
+            ]
         case "soak":
             return list(_SOAK_STEPS)
         case _:
@@ -179,8 +183,33 @@ def _print_summary(
     print("=" * 72)
 
 
+def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
+    """Execute a single MatrixStep and capture its output and duration."""
+    env = os.environ.copy()
+    if step.env_overrides:
+        env.update(step.env_overrides)
+
+    step_start = time.monotonic()
+    executable = shutil.which(step.command[0]) or step.command[0]
+    proc = subprocess.run(
+        [executable, *step.command[1:]],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    step_elapsed = time.monotonic() - step_start
+
+    result = StepResult(
+        name=step.name,
+        passed=proc.returncode == 0,
+        duration_s=step_elapsed,
+        returncode=proc.returncode,
+    )
+    return result, proc.stdout or "", proc.stderr or ""
+
+
 def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
-    """Execute all steps for the given tier with fail-fast semantics."""
+    """Execute all steps for the given tier in parallel with deterministic output."""
     steps = get_steps_for_tier(tier)
     sla_s = TIER_SLAS[tier]
     results: list[StepResult] = []
@@ -190,34 +219,28 @@ def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
     print(f"  EXPEDITION 33 RPC — MATRIX RUNNER (TIER: {tier.upper()})")
     print("=" * 72)
 
-    for step in steps:
+    max_workers = min(len(steps), os.cpu_count() or 4)
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(_run_step, step) for step in steps]
+        executed = [future.result() for future in futures]
+
+    for step, (result, stdout, stderr) in zip(steps, executed, strict=True):
         cmd_str = " ".join(step.command)
-        print(f"\n[RUNNING] {step.name} ({cmd_str})...")
-        env = os.environ.copy()
-        if step.env_overrides:
-            env.update(step.env_overrides)
-
-        step_start = time.monotonic()
-        executable = shutil.which(step.command[0]) or step.command[0]
-        proc = subprocess.run([executable, *step.command[1:]], env=env)
-        step_elapsed = time.monotonic() - step_start
-
-        passed = proc.returncode == 0
-        results.append(
-            StepResult(
-                name=step.name,
-                passed=passed,
-                duration_s=step_elapsed,
-                returncode=proc.returncode,
-            )
-        )
-        if not passed:
-            total_elapsed = time.monotonic() - total_start
-            _print_summary(tier, results, total_elapsed, sla_s)
-            return proc.returncode
+        tag = "PASS" if result.passed else f"FAIL({result.returncode})"
+        print(f"\n[{tag}] {step.name} ({cmd_str}) [{result.duration_s:.2f}s]")
+        if stdout:
+            print(stdout, end="" if stdout.endswith("\n") else "\n")
+        if stderr:
+            print(stderr, file=sys.stderr, end="" if stderr.endswith("\n") else "\n")
+        results.append(result)
 
     total_elapsed = time.monotonic() - total_start
     _print_summary(tier, results, total_elapsed, sla_s)
+
+    for result in results:
+        if not result.passed:
+            return result.returncode
+
     if strict_sla and sla_s is not None and total_elapsed > sla_s:
         return 1
     return 0
