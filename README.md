@@ -95,15 +95,11 @@ This project uses [`uv`](https://github.com/astral-sh/uv) for dependency managem
 # Sync virtual environment
 uv sync
 
-# Lint and format checks
-uv run ruff check
-uv run ruff format --check
+# Fast verification (lint, format, pyright, unit tests)
+uv run python tools/run_matrix.py --tier fast
 
-# Static type checking
-uv run pyright
-
-# Run test suite
-uv run pytest
+# Full release verification (fast + integration, bridge zip, CI, game_data, smoke test)
+uv run python tools/run_matrix.py --tier release
 
 # Build standalone executable
 uv run python build_exe.py

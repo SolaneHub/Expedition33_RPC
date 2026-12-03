@@ -12,7 +12,6 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
   - `uv run python tools/run_matrix.py --tier release` *(SLA < 15.0s: pr + CI tests + game_data + smoke)*
   - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: soak tests + save reader dormancy)*
   - Add `--strict-sla` to fail the run if any tier exceeds its SLA budget.
-  *(Note: `tools/pre_commit.py` is a thin wrapper around `--tier fast`)*
 - **Bridge Mod Parity**:
   `uv run python tools/build_bridge_zip.py --check` *(verifies `bridge/scripts/main.lua` matches `assets/bridge.zip`)*
 
