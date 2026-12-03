@@ -36,8 +36,8 @@ def test_version_parity_across_project_files() -> None:
     assert changelog_match is not None, "Could not find ## [X.Y.Z] header in CHANGELOG.md"
     assert changelog_match.group(1) == pyproject_version
 
-    release_yml = (PROJECT_ROOT / ".github" / "workflows" / "release.yml").read_text(
+    release_artifacts = (PROJECT_ROOT / ".github" / "scripts" / "release_artifacts.py").read_text(
         encoding="utf-8"
     )
-    assert "src/expedition33_rpc/_version.py" in release_yml
-    assert "src/expedition33_rpc/__init__.py" not in release_yml
+    assert "src/expedition33_rpc/_version.py" in release_artifacts
+    assert "src/expedition33_rpc/__init__.py" not in release_artifacts

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 type TierName = str
 
@@ -46,13 +47,36 @@ TIER_SLAS: dict[TierName, float | None] = {
     "soak": None,
 }
 
+
+def resolve_tool_command(tool: str, *args: str) -> list[str]:
+    """Resolve a tool executable from the active venv, PATH, or fallback to `uv run`."""
+    if tool == "python" and sys.executable:
+        return [sys.executable, *args]
+
+    venv_dir = Path(sys.executable).parent
+    candidates = (
+        [venv_dir / f"{tool}.exe", venv_dir / tool]
+        if sys.platform == "win32"
+        else [venv_dir / tool]
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return [str(candidate), *args]
+
+    which_path = shutil.which(tool)
+    if which_path:
+        return [which_path, *args]
+
+    return ["uv", "run", tool, *args]
+
+
 _FAST_STEPS: list[MatrixStep] = [
-    MatrixStep("Ruff Linting", ["uv", "run", "ruff", "check"]),
-    MatrixStep("Ruff Formatting", ["uv", "run", "ruff", "format", "--check"]),
-    MatrixStep("Pyright Type Check", ["uv", "run", "pyright"]),
+    MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check")),
+    MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check")),
+    MatrixStep("Pyright Type Check", resolve_tool_command("pyright")),
     MatrixStep(
         "Unit Tests",
-        ["uv", "run", "pytest", "-m", "unit"],
+        resolve_tool_command("pytest", "-m", "unit"),
         env_overrides={"PYSTRAY_BACKEND": "dummy"},
     ),
 ]
@@ -60,28 +84,28 @@ _FAST_STEPS: list[MatrixStep] = [
 _PR_EXTRA_STEPS: list[MatrixStep] = [
     MatrixStep(
         "Integration Tests",
-        ["uv", "run", "pytest", "-m", "integration"],
+        resolve_tool_command("pytest", "-m", "integration"),
         env_overrides={"PYSTRAY_BACKEND": "dummy"},
     ),
     MatrixStep(
         "Bridge Zip Check",
-        ["uv", "run", "python", "tools/build_bridge_zip.py", "--check"],
+        resolve_tool_command("python", "tools/build_bridge_zip.py", "--check"),
     ),
 ]
 
 _RELEASE_EXTRA_STEPS: list[MatrixStep] = [
     MatrixStep(
         "CI Tests",
-        ["uv", "run", "pytest", "-m", "ci"],
+        resolve_tool_command("pytest", "-m", "ci"),
         env_overrides={"PYSTRAY_BACKEND": "dummy"},
     ),
     MatrixStep(
         "Verify Game Data",
-        ["uv", "run", "python", "tools/verify_game_data.py"],
+        resolve_tool_command("python", "tools/verify_game_data.py"),
     ),
     MatrixStep(
         "Smoke Test",
-        ["uv", "run", "python", "-m", "expedition33_rpc", "--smoke-test"],
+        resolve_tool_command("python", "-m", "expedition33_rpc", "--smoke-test"),
         env_overrides={"PYSTRAY_BACKEND": "dummy"},
     ),
 ]
@@ -89,7 +113,7 @@ _RELEASE_EXTRA_STEPS: list[MatrixStep] = [
 _SOAK_STEPS: list[MatrixStep] = [
     MatrixStep(
         "Soak Tests",
-        ["uv", "run", "pytest", "-m", "soak"],
+        resolve_tool_command("pytest", "-m", "soak"),
         env_overrides={"PYSTRAY_BACKEND": "dummy"},
     ),
 ]

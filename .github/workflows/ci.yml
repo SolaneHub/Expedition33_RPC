@@ -48,7 +48,7 @@ jobs:
       - name: Run Verification Matrix (Release Tier)
         env:
           REQUIRE_LUA_RUNTIME: "1"
-        run: uv run python tools/run_matrix.py --tier release
+        run: uv run python tools/run_matrix.py --tier release --strict-sla
 
       - name: Build Standalone Executable
         if: matrix.os == 'windows-latest'

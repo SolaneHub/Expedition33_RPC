@@ -1030,3 +1030,48 @@ def test_no_raw_pipe_or_af_unix_outside_platform() -> None:
                         )
 
     assert not violations, "Platform boundary violations found:\n" + "\n".join(violations)
+
+
+def _extract_tier_markers(node: ast.expr) -> set[str]:
+    tier_names = {"unit", "integration", "ci", "soak"}
+    found: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Attribute) and child.attr in tier_names:
+            found.add(child.attr)
+    return found
+
+
+def test_all_tests_have_explicit_tier_marker() -> None:
+    """Every test function in tests/ must have an explicit unit/integration/ci/soak marker."""
+    project_root = Path(__file__).resolve().parents[2]
+    tests_root = project_root / "tests"
+    missing: list[str] = []
+
+    for test_file in sorted(tests_root.rglob("test_*.py")):
+        tree = ast.parse(test_file.read_text(encoding="utf-8"), filename=str(test_file))
+        module_has_tier = False
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Assign):
+                for target in stmt.targets:
+                    if (
+                        isinstance(target, ast.Name)
+                        and target.id == "pytestmark"
+                        and _extract_tier_markers(stmt.value)
+                    ):
+                        module_has_tier = True
+
+        if module_has_tier:
+            continue
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+                "test_"
+            ):
+                has_func_tier = any(_extract_tier_markers(dec) for dec in node.decorator_list)
+                if not has_func_tier:
+                    rel = test_file.relative_to(project_root)
+                    missing.append(f"{rel}:{node.lineno} {node.name}")
+
+    assert not missing, (
+        "Tests missing explicit tier marker (unit/integration/ci/soak):\n" + "\n".join(missing)
+    )
