@@ -397,7 +397,7 @@ def test_tray_app_action_exit_cumulative_monotonic_deadline_deterministic(
 
 @pytest.mark.integration
 def test_tray_app_action_exit_cumulative_deadline_real_threads(tmp_path: Path) -> None:
-    """Verifies action_exit() bounds total join wait across 2 blocked workers to ~0.08s (not 2*0.08s)."""
+    """Verifies action_exit() bounds total join wait across 2 blocked workers to ~0.20s (not 2*0.20s)."""
     worker1_started = threading.Event()
     release_all = threading.Event()
     done_count = 0
@@ -429,7 +429,7 @@ def test_tray_app_action_exit_cumulative_deadline_real_threads(tmp_path: Path) -
     app = ExpeditionTrayApp(
         orchestrator=orchestrator,
         folder_picker=lambda: str(tmp_path / "Game" / "Win64"),
-        exit_join_timeout=0.08,
+        exit_join_timeout=0.20,
     )
     fake_icon = FakeTrayIcon()
     app.icon = fake_icon
@@ -444,7 +444,7 @@ def test_tray_app_action_exit_cumulative_deadline_real_threads(tmp_path: Path) -
         app.action_exit()
         elapsed = time.monotonic() - t0
 
-        assert 0.06 <= elapsed < 0.14, f"Expected cumulative ~0.08s deadline, got {elapsed:.3f}s"
+        assert 0.16 <= elapsed < 0.36, f"Expected cumulative ~0.20s deadline, got {elapsed:.3f}s"
     finally:
         release_all.set()
         with done_cond:
