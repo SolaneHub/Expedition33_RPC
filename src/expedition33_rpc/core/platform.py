@@ -438,6 +438,8 @@ def peek_named_pipe_ready(
     avail = ctypes.c_ulong(0)
     mono = monotonic_provider if monotonic_provider is not None else time.monotonic
     deadline = mono() + max(0.0, timeout)
+    sleep_s = 0.001
+    max_sleep_s = 0.015
 
     while True:
         res = peek_fn(handle, None, 0, None, ctypes.byref(avail), None)
@@ -445,10 +447,12 @@ def peek_named_pipe_ready(
             raise ConnectionError("Named pipe broken or closed")
         if avail.value > 0:
             return True
-        if mono() >= deadline:
+        remaining = deadline - mono()
+        if remaining <= 0.0:
             return False
-        # Sleep a minimal non-zero duration to avoid busy-spin
-        time.sleep(0.001)
+        # Adaptive bounded backoff to avoid busy-spin without overshooting deadline
+        time.sleep(min(sleep_s, max(0.001, remaining)))
+        sleep_s = min(max_sleep_s, sleep_s * 2.0)
 
 
 # ---------------------------------------------------------------------------
