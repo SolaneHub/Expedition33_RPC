@@ -102,10 +102,9 @@ def test_settings_service_v270_backwards_compat_without_schema_version(tmp_path:
 
     service = SettingsService(path=custom_path)
     assert service.is_anti_spoiler_enabled() is True
-    assert service._raw_data.get("legacy_flag") == "keep_me"
     assert "schema_version" not in json.loads(custom_path.read_text(encoding="utf-8"))
 
-    # Saving writes schema_version: 1 while preserving unknown keys
+    # Saving writes schema_version: 1 while preserving unknown keys on disk
     assert service.set_anti_spoiler_enabled(False) is True
     saved = json.loads(custom_path.read_text(encoding="utf-8"))
     assert saved["schema_version"] == 1

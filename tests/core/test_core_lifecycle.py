@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -10,11 +11,13 @@ import subprocess
 import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from tests.harness import FakeWinreg
 
 from expedition33_rpc.core import startup
 from expedition33_rpc.core.app import main
@@ -110,13 +113,17 @@ def test_get_current_executable_command() -> None:
         assert frozen_cmd == f'"{fake_exe}"'
 
 
+@contextlib.contextmanager
+def _startup_winreg(reg: Any) -> Iterator[Any]:
+    """Single OS-boundary patch for Windows registry access in startup tests."""
+    with patch.object(startup, "winreg", reg):
+        yield reg
+
+
 @pytest.mark.unit
 def test_is_startup_enabled_command_validation(tmp_path: Path) -> None:
     """Verifies that is_startup_enabled correctly extracts the binary path from both frozen and module commands."""
-    from tests.harness.fake_services import FakeWinreg
-
     run_key = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
-    run_key_lower = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY.lower())
 
     fake_py = tmp_path / "python.exe"
     fake_py.touch()
@@ -128,16 +135,22 @@ def test_is_startup_enabled_command_validation(tmp_path: Path) -> None:
     missing_cmd = f'"{tmp_path / "nonexistent.exe"}"'
 
     reg = FakeWinreg(initial={run_key: {startup.APP_NAME: (module_cmd, FakeWinreg.REG_SZ)}})
-    with patch("expedition33_rpc.core.startup.winreg", reg):
+    with _startup_winreg(reg):
         # Module command format: "path/to/python.exe" -m expedition33_rpc
         assert startup.is_startup_enabled() is True
 
         # Frozen command format: "path/to/Expedition33_RPC.exe"
-        reg.keys[run_key_lower][startup.APP_NAME] = (frozen_cmd, FakeWinreg.REG_SZ)
+        with reg.OpenKey(
+            FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY, 0, FakeWinreg.KEY_SET_VALUE
+        ) as key:
+            reg.SetValueEx(key, startup.APP_NAME, 0, FakeWinreg.REG_SZ, frozen_cmd)
         assert startup.is_startup_enabled() is True
 
         # Missing binary returns False
-        reg.keys[run_key_lower][startup.APP_NAME] = (missing_cmd, FakeWinreg.REG_SZ)
+        with reg.OpenKey(
+            FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY, 0, FakeWinreg.KEY_SET_VALUE
+        ) as key:
+            reg.SetValueEx(key, startup.APP_NAME, 0, FakeWinreg.REG_SZ, missing_cmd)
         assert startup.is_startup_enabled() is False
 
 
@@ -150,28 +163,28 @@ def test_startup_frozen_constants_contract() -> None:
 
 @pytest.mark.unit
 def test_startup_enable_disable_and_toggle() -> None:
-    from tests.harness.fake_services import FakeWinreg
-
     run_key = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
     fake = FakeWinreg(initial={run_key: {}})
-    with patch("expedition33_rpc.core.startup.winreg", fake):
+    with _startup_winreg(fake):
         assert startup.set_startup_enabled(True) is True
-        assert (
-            startup.APP_NAME in fake.keys[(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY.lower())]
-        )
+        with fake.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key:
+            val, reg_type = fake.QueryValueEx(key, startup.APP_NAME)
+            assert isinstance(val, str) and val != ""
+            assert reg_type == FakeWinreg.REG_SZ
         assert startup.is_startup_enabled() is True
 
         assert startup.set_startup_enabled(False) is True
-        assert (
-            startup.APP_NAME
-            not in fake.keys[(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY.lower())]
-        )
+        with (
+            fake.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key,
+            pytest.raises(FileNotFoundError),
+        ):
+            fake.QueryValueEx(key, startup.APP_NAME)
         assert startup.is_startup_enabled() is False
 
 
 @pytest.mark.unit
 def test_startup_disabled_when_winreg_none() -> None:
-    with patch.object(startup, "winreg", None):
+    with _startup_winreg(None):
         assert startup.is_startup_enabled() is False
         assert startup.set_startup_enabled(True) is False
         assert startup.toggle_startup() is False
@@ -181,7 +194,6 @@ def test_startup_disabled_when_winreg_none() -> None:
 @pytest.mark.unit
 def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> None:
     """Verifies toggle_startup returns real is_startup_enabled() state when registry mutation fails."""
-    from tests.harness.fake_services import FakeWinreg
 
     class ConfigurableWinreg(FakeWinreg):
         deny_write_open: bool = False
@@ -198,12 +210,11 @@ def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> 
             return super().OpenKey(key, sub_key, reserved=reserved, access=access)
 
     run_key_tuple = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
-    run_key_lower = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY.lower())
     fake_exe = tmp_path / "Expedition33_RPC.exe"
     fake_exe.touch()
 
     reg = ConfigurableWinreg(initial={run_key_tuple: {}})
-    with patch("expedition33_rpc.core.startup.winreg", reg):
+    with _startup_winreg(reg):
         # 1. OpenKey raises PermissionError -> toggle_startup returns False
         reg.open_error = PermissionError("Access denied")
         assert startup.toggle_startup() is False
@@ -217,7 +228,10 @@ def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> 
         reg.set_error = None
 
         # 3. Initially enabled; OpenKey(KEY_SET_VALUE) fails -> toggle_startup must return True
-        reg.keys[run_key_lower][startup.APP_NAME] = (f'"{fake_exe}"', FakeWinreg.REG_SZ)
+        with reg.OpenKey(
+            FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY, 0, FakeWinreg.KEY_SET_VALUE
+        ) as key:
+            reg.SetValueEx(key, startup.APP_NAME, 0, FakeWinreg.REG_SZ, f'"{fake_exe}"')
         reg.deny_write_open = True
         assert startup.is_startup_enabled() is True
         assert startup.toggle_startup() is True
@@ -230,8 +244,6 @@ def test_startup_toggle_delete_value_permission_error_preserves_enabled_state(
 ) -> None:
     """Regression test for Finding 1: winreg_delete_value must not swallow PermissionError."""
     import errno
-
-    from tests.harness.fake_services import FakeWinreg
 
     from expedition33_rpc.core.platform import winreg_delete_value
 
@@ -248,7 +260,7 @@ def test_startup_toggle_delete_value_permission_error_preserves_enabled_state(
     )
     reg.delete_error = PermissionError("Access is denied")
 
-    with patch("expedition33_rpc.core.startup.winreg", reg):
+    with _startup_winreg(reg):
         assert startup.is_startup_enabled() is True
         assert startup.toggle_startup() is True
         assert startup.is_startup_enabled() is True
@@ -593,6 +605,57 @@ def test_peek_named_pipe_ready_cross_platform_and_handles() -> None:
 
         assert peek_named_pipe_ready(999, timeout=0.03, monotonic_provider=_fake_mono) is False
         assert clock[0] >= 100.03
+
+
+@pytest.mark.unit
+def test_peek_named_pipe_ready_adaptive_backoff_and_deadline() -> None:
+    """Verifies adaptive bounded backoff, immediate ready return, deadline clamping, and broken pipe."""
+    from expedition33_rpc.core.platform import peek_named_pipe_ready
+
+    class FakeKernel32:
+        def __init__(self, ret_val: int = 1, avail_bytes: int = 0) -> None:
+            self.ret_val = ret_val
+            self.avail_bytes = avail_bytes
+
+        def PeekNamedPipe(
+            self, _h: Any, _buf: Any, _sz: Any, _read: Any, avail_ref: Any, _left: Any
+        ) -> int:
+            if avail_ref is not None:
+                ctypes.cast(avail_ref, ctypes.POINTER(ctypes.c_ulong))[0] = self.avail_bytes
+            return self.ret_val
+
+    fake_kernel32 = FakeKernel32(ret_val=1, avail_bytes=16)
+    now = [100.0]
+    sleeps: list[float] = []
+
+    def _fake_mono() -> float:
+        return now[0]
+
+    def _fake_sleep(duration: float) -> None:
+        sleeps.append(duration)
+        now[0] += duration
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("expedition33_rpc.core.platform._kernel32", fake_kernel32),
+        patch("expedition33_rpc.core.platform.time.sleep", side_effect=_fake_sleep),
+    ):
+        # 1. Immediate return when avail > 0 (zero sleeps)
+        assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono) is True
+        assert sleeps == []
+
+        # 2. Adaptive backoff capped at 0.015s and clamped to deadline without overshoot
+        fake_kernel32.avail_bytes = 0
+        now[0] = 100.0
+        assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono) is False
+        assert sleeps == pytest.approx([0.001, 0.002, 0.004, 0.008, 0.015, 0.015, 0.005])
+        assert max(sleeps) <= 0.015
+        assert now[0] == pytest.approx(100.05)
+
+        # 3. ConnectionError when PeekNamedPipe returns 0
+        fake_kernel32.ret_val = 0
+        with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
+            peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono)
 
 
 # ---------------------------------------------------------------------------

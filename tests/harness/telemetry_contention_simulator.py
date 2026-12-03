@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -18,9 +19,6 @@ class TelemetryContentionSimulator:
 
     def __init__(self, target_path: str | Path) -> None:
         self.target_path = Path(target_path)
-        self._permission_error_count = 0
-        self._sharing_violation_count = 0
-        self._active_patch: Any = None
 
     def simulate_partial_write(self, mode: str = "empty") -> None:
         """Writes partial or corrupted content to simulate non-atomic NTFS writes.
@@ -45,7 +43,9 @@ class TelemetryContentionSimulator:
                 raise ValueError(f"Unknown partial write mode: '{mode}'")
 
     @contextlib.contextmanager
-    def transient_lock(self, failures: int = 1, error_type: type[Exception] = PermissionError):
+    def transient_lock(
+        self, failures: int = 1, error_type: type[Exception] = PermissionError
+    ) -> Iterator[None]:
         """Simulates transient I/O lock (PermissionError / SharingViolation / OSError)
 
         for a configurable number of attempts (1..6) before allowing the read to proceed.
@@ -79,10 +79,11 @@ class TelemetryContentionSimulator:
         provider: BridgeStateProvider,
         expected_valid_data: dict[str, Any] | None = None,
         transient_failures: int = 0,
+        error_type: type[Exception] = PermissionError,
     ) -> dict[str, Any] | None:
         """Executes read_bridge_status() under simulated lock, verifying clean retry handling."""
         if transient_failures > 0:
-            with self.transient_lock(failures=transient_failures):
+            with self.transient_lock(failures=transient_failures, error_type=error_type):
                 result = provider.read_bridge_status()
         else:
             result = provider.read_bridge_status()

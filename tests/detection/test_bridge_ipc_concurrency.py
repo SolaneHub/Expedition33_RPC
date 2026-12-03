@@ -6,8 +6,10 @@ import json
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
+from tests.harness.telemetry_contention_simulator import TelemetryContentionSimulator
 
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 
@@ -96,3 +98,76 @@ def test_bridge_ipc_concurrent_writes_and_reads(tmp_path: Path) -> None:
     final_data = provider.read_game_data()
     assert final_data is not None
     assert final_data["raw_zone"] == "Level_Main_OldLumiere"
+
+
+def _make_sample_status() -> dict[str, Any]:
+    return {
+        "timestamp": 1700000000.0,
+        "zone": "Level_Main_OldLumiere",
+        "in_combat": True,
+        "enemy_name": "Duollistes",
+        "floor": None,
+        "checkpoint": "Entrance",
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("failures", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("error_type", [PermissionError, OSError])
+def test_bridge_status_recovers_from_transient_locks(
+    tmp_path: Path, failures: int, error_type: type[Exception]
+) -> None:
+    """Verifies transparent recovery of read_bridge_status() across 1..5 transient lock errors."""
+    status_file = tmp_path / "expedition33_status.json"
+    valid_payload = _make_sample_status()
+    status_file.write_text(json.dumps(valid_payload), encoding="utf-8")
+
+    provider = BridgeStateProvider(paths=[str(status_file)])
+    simulator = TelemetryContentionSimulator(status_file)
+
+    result = simulator.verify_bridge_provider_resilience(
+        provider,
+        expected_valid_data=valid_payload,
+        transient_failures=failures,
+        error_type=error_type,
+    )
+    assert result == valid_payload
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("failures", [6, 7])
+@pytest.mark.parametrize("error_type", [PermissionError, OSError])
+def test_bridge_status_returns_none_when_retries_exhausted(
+    tmp_path: Path, failures: int, error_type: type[Exception]
+) -> None:
+    """Verifies clean fallback to None without raising when 6+ transient errors occur."""
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(json.dumps(_make_sample_status()), encoding="utf-8")
+
+    provider = BridgeStateProvider(paths=[str(status_file)])
+    simulator = TelemetryContentionSimulator(status_file)
+
+    with simulator.transient_lock(failures=failures, error_type=error_type):
+        result = provider.read_bridge_status()
+
+    assert result is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("mode", ["empty", "truncated_json", "broken_utf8"])
+def test_bridge_status_handles_partial_writes_and_recovers(tmp_path: Path, mode: str) -> None:
+    """Verifies safe handling of partial/corrupt writes and recovery on subsequent valid write."""
+    status_file = tmp_path / "expedition33_status.json"
+    provider = BridgeStateProvider(paths=[str(status_file)])
+    simulator = TelemetryContentionSimulator(status_file)
+
+    simulator.simulate_partial_write(mode=mode)
+    assert provider.read_bridge_status() is None
+
+    valid_payload = _make_sample_status()
+    status_file.write_text(json.dumps(valid_payload), encoding="utf-8")
+
+    result = simulator.verify_bridge_provider_resilience(
+        provider, expected_valid_data=valid_payload
+    )
+    assert result == valid_payload

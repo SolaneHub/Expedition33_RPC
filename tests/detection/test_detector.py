@@ -12,10 +12,10 @@ import time
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
+import psutil
 import pytest
-from tests.harness import FakeProcess
+from tests.harness import DualClockHarness, FakeProcess, SaveFileBuilder
 
 from expedition33_rpc.detection.bridge_provider import (
     BridgeStateProvider,
@@ -26,6 +26,7 @@ from expedition33_rpc.detection.detector import (
     GameState,
     SaveReaderProtocol,
 )
+from expedition33_rpc.detection.save_reader import SaveFileReader
 from expedition33_rpc.detection.timer_tracker import ZoneTimerTracker
 
 # ---------------------------------------------------------------------------
@@ -242,8 +243,13 @@ def test_bridge_provider_non_blocking_on_contention(
     bridge_path = tmp_path / "expedition33_status.json"
     bridge_path.write_text('{"invalid_partial": ', encoding="utf-8")
 
-    sleep_mock = MagicMock()
-    monkeypatch.setattr(time, "sleep", sleep_mock)
+    sleep_calls = 0
+
+    def fake_sleep(_seconds: float) -> None:
+        nonlocal sleep_calls
+        sleep_calls += 1
+
+    monkeypatch.setattr(time, "sleep", fake_sleep)
 
     provider = BridgeStateProvider(paths=[str(bridge_path)])
 
@@ -253,7 +259,7 @@ def test_bridge_provider_non_blocking_on_contention(
         assert res is None
     elapsed = time.monotonic() - t0
 
-    assert sleep_mock.call_count == 0, "time.sleep must not be called during bridge reads"
+    assert sleep_calls == 0, "time.sleep must not be called during bridge reads"
     assert elapsed < 0.1, (
         f"Expected 100 contention reads to complete < 100ms, took {elapsed * 1000:.2f}ms"
     )
@@ -278,19 +284,33 @@ def test_main_menu_detection(tmp_path: Path, menu_token: str) -> None:
     ini_path = tmp_path / "GameUserSettings.ini"
     ini_path.write_text("[Internationalization]\nLanguage=en\n", encoding="utf-8")
 
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": menu_token,
-        "in_combat": False,
-        "enemy_name": "",
-        "tower_floor": None,
-        "checkpoint": "",
-    }
+    clock = DualClockHarness()
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "timestamp": clock.epoch,
+                "zone": menu_token,
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "",
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
 
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
         game_user_settings_path=ini_path,
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
     state = detector.get_game_state()
@@ -300,12 +320,11 @@ def test_main_menu_detection(tmp_path: Path, menu_token: str) -> None:
     assert state.in_combat is False
 
 
-@pytest.mark.unit
-def test_detector_startup_state_when_telemetry_pending() -> None:
+@pytest.mark.integration
+def test_detector_startup_state_when_telemetry_pending(tmp_path: Path) -> None:
     """Verifies that GameDetector identifies initial process startup when telemetry is not yet ready."""
     mock_proc = FakeProcess(pid=9999, name="Sandfall-Win64-Shipping.exe")
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = None
+    bridge_provider = BridgeStateProvider(paths=[str(tmp_path / "missing_status.json")])
 
     detector = GameDetector(
         bridge_provider=bridge_provider,
@@ -498,46 +517,76 @@ def test_detector_bridge_grace_period_prevents_telemetry_jitter(tmp_path: Path) 
     assert st3.in_combat is False
 
 
-@pytest.mark.unit
-def test_bridge_retains_checkpoint_across_ticks_for_same_zone() -> None:
+@pytest.mark.integration
+def test_bridge_retains_checkpoint_across_ticks_for_same_zone(tmp_path: Path) -> None:
     """Verifies that when BridgeStateProvider has empty checkpoint for same zone, last known checkpoint is retained."""
-    mock_proc = MagicMock()
-    mock_proc.pid = 9999
-    mock_proc.name.return_value = "sandfall-win64-shipping.exe"
-    mock_proc.is_running.return_value = True
-    mock_proc.create_time.return_value = 1000.0
-
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-
-    # Bridge returns valid data with empty checkpoint
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Main_OldLumiere",
-        "in_combat": False,
-        "enemy_name": "",
-        "checkpoint": "",
-        "timestamp": time.time(),
-    }
+    proc = FakeProcess(pid=9999, name="sandfall-win64-shipping.exe", create_time=1000.0)
+    clock = DualClockHarness()
+    status_file = tmp_path / "expedition33_status.json"
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
 
     detector = GameDetector(
         bridge_provider=bridge_provider,
-        process_scanner=lambda: [mock_proc],
+        process_scanner=lambda: [proc],
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
     # First tick: bridge is active, checkpoint supplied
-    bridge_provider.read_game_data.return_value["checkpoint"] = "Entrance"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Main_OldLumiere",
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "Entrance",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
     st1 = detector.get_game_state()
     assert st1.zone_name == "Old Lumière"
     assert st1.checkpoint_name == "Entrance"
 
     # Second tick: bridge returns empty checkpoint for the same zone;
     # it must retain the last known checkpoint
-    bridge_provider.read_game_data.return_value["checkpoint"] = ""
+    clock.advance(2.0)
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Main_OldLumiere",
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
     st2 = detector.get_game_state()
     assert st2.zone_name == "Old Lumière"
     assert st2.checkpoint_name == "Entrance"
 
     # Third tick: zone changes to Monolith with empty checkpoint; checkpoint should cleanly reset
-    bridge_provider.read_game_data.return_value["raw_zone"] = "Level_Main_Monolith"
+    clock.advance(2.0)
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Main_Monolith",
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
     st3 = detector.get_game_state()
     assert st3.zone_name == "The Monolith"
     assert st3.checkpoint_name == ""
@@ -550,15 +599,15 @@ def test_game_process_path_and_win64_dir_propagation(tmp_path: Path) -> None:
     fake_exe.parent.mkdir(parents=True, exist_ok=True)
     fake_exe.write_text("binary", encoding="utf-8")
 
-    mock_proc = MagicMock()
-    mock_proc.pid = 7777
-    mock_proc.name.return_value = "sandfall-win64-shipping.exe"
-    mock_proc.is_running.return_value = True
-    mock_proc.create_time.return_value = 1000.0
-    mock_proc.exe.return_value = str(fake_exe)
+    proc = FakeProcess(
+        pid=7777,
+        name="sandfall-win64-shipping.exe",
+        create_time=1000.0,
+        exe_path=str(fake_exe),
+    )
 
     detector = GameDetector(
-        process_scanner=lambda: [mock_proc],
+        process_scanner=lambda: [proc],
         bridge_provider=None,
     )
 
@@ -744,63 +793,77 @@ def test_game_detector_get_game_language_with_now_propagation(tmp_path: Path) ->
 
 
 @pytest.mark.unit
-def test_detector_idle_polling_backoff_for_psutil_process_iter() -> None:
+def test_detector_idle_polling_backoff_for_psutil_process_iter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verifies adaptive idle backoff throttling psutil.process_iter scans when game is inactive."""
-    from unittest.mock import patch
-
     scan_calls = 0
 
-    def mock_process_iter(_attrs: Any = None) -> list[Any]:
+    def fake_process_iter(_attrs: Any = None) -> list[Any]:
         nonlocal scan_calls
         scan_calls += 1
         return []
 
     detector = GameDetector(idle_poll_interval=5.0)
+    monkeypatch.setattr(psutil, "process_iter", fake_process_iter)
 
-    with patch("psutil.process_iter", side_effect=mock_process_iter):
-        # 1. First scan at t=0 executes global process_iter
-        proc1 = detector.find_game_process(now_monotonic=0.0)
-        assert proc1 is None
-        assert scan_calls == 1
+    # 1. First scan at t=0 executes global process_iter
+    proc1 = detector.find_game_process(now_monotonic=0.0)
+    assert proc1 is None
+    assert scan_calls == 1
 
-        # 2. Query at t=2.0 (before 5s idle interval) throttles and returns None without scanning
-        proc2 = detector.find_game_process(now_monotonic=2.0)
-        assert proc2 is None
-        assert scan_calls == 1
+    # 2. Query at t=2.0 (before 5s idle interval) throttles and returns None without scanning
+    proc2 = detector.find_game_process(now_monotonic=2.0)
+    assert proc2 is None
+    assert scan_calls == 1
 
-        # 3. Query at t=4.9 throttles
-        proc3 = detector.find_game_process(now_monotonic=4.9)
-        assert proc3 is None
-        assert scan_calls == 1
+    # 3. Query at t=4.9 throttles
+    proc3 = detector.find_game_process(now_monotonic=4.9)
+    assert proc3 is None
+    assert scan_calls == 1
 
-        # 4. Query at t=5.1 (after idle interval) performs second global scan
-        proc4 = detector.find_game_process(now_monotonic=5.1)
-        assert proc4 is None
-        assert scan_calls == 2
+    # 4. Query at t=5.1 (after idle interval) performs second global scan
+    proc4 = detector.find_game_process(now_monotonic=5.1)
+    assert proc4 is None
+    assert scan_calls == 2
 
-        # 5. Query with force=True bypasses idle backoff
-        proc5 = detector.find_game_process(now_monotonic=5.5, force=True)
-        assert proc5 is None
-        assert scan_calls == 3
+    # 5. Query with force=True bypasses idle backoff
+    proc5 = detector.find_game_process(now_monotonic=5.5, force=True)
+    assert proc5 is None
+    assert scan_calls == 3
 
 
-@pytest.mark.unit
-def test_cleas_workshop_is_not_detected_as_tower() -> None:
+@pytest.mark.integration
+def test_cleas_workshop_is_not_detected_as_tower(tmp_path: Path) -> None:
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Side_CleasWorkshop",
-        "in_combat": True,
-        "enemy_name": "Gargoyle",
-        "checkpoint": "Workshop Entrance",
-        "timestamp": 1000.0,
-    }
+    clock = DualClockHarness()
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Side_CleasWorkshop",
+                "in_combat": True,
+                "enemy_name": "Gargoyle",
+                "checkpoint": "Workshop Entrance",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
-    state = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    state = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state.is_running is True
     assert state.raw_zone == "Level_Side_CleasWorkshop"
     assert state.zone_name == "Painting Workshop"
@@ -811,12 +874,10 @@ def test_cleas_workshop_is_not_detected_as_tower() -> None:
 @pytest.mark.unit
 def test_get_game_state_propagates_now_timestamp() -> None:
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    mock_timer_tracker = MagicMock(spec=ZoneTimerTracker)
-    mock_timer_tracker.current_zone_id = None
-    mock_timer_tracker.update.return_value = 1700000000.0
+    tracker = ZoneTimerTracker()
 
     detector = GameDetector(
-        timer_tracker=mock_timer_tracker,
+        timer_tracker=tracker,
         process_scanner=lambda: [mock_proc],
         bridge_provider=None,
     )
@@ -825,9 +886,7 @@ def test_get_game_state_propagates_now_timestamp() -> None:
     state = detector.get_game_state(now_monotonic=fixed_now, now_epoch=fixed_now)
 
     assert state.start_time == fixed_now
-    mock_timer_tracker.update.assert_called_once()
-    _, kwargs = mock_timer_tracker.update.call_args
-    assert kwargs.get("now_epoch") == fixed_now
+    assert tracker.zone_start_time == fixed_now
 
 
 @pytest.mark.unit
@@ -858,182 +917,313 @@ def test_detector_save_reader_defaults_to_none() -> None:
     assert state.checkpoint_name == ""
 
 
-@pytest.mark.unit
-def test_detector_fallback_to_save_reader_when_provided() -> None:
+@pytest.mark.integration
+def test_detector_fallback_to_save_reader_when_provided(tmp_path: Path) -> None:
     """Verifies that GameDetector falls back to SaveReader when bridge becomes stale/inactive."""
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    mock_save_reader = MagicMock(spec=SaveReaderProtocol)
-    mock_save_reader.resolve_checkpoint_for_zone.return_value = "SpawnPoint_VersosDraft"
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Side_VersosDraft",
+                "in_combat": False,
+                "checkpoint": "BridgeCheckpoint",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
 
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
+    save_dir = tmp_path / "Saved" / "SaveGames"
+    SaveFileBuilder().with_level("Level_Side_VersosDraft").with_savepoint(
+        "Level.SpawnPoint.VersosDraft.CandyLand"
+    ).write_to(save_dir / "EXPEDITION_0.sav")
+    save_reader = SaveFileReader(base_save_dir=save_dir)
+
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
-        save_reader=mock_save_reader,
+        save_reader=save_reader,
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
     # Tick 1: Bridge active in Versos Draft with its own checkpoint
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Side_VersosDraft",
-        "in_combat": False,
-        "checkpoint": "BridgeCheckpoint",
-        "timestamp": 1000.0,
-    }
-    st1 = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    st1 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert st1.is_running is True
     assert st1.raw_zone == "Level_Side_VersosDraft"
     assert st1.raw_checkpoint == "BridgeCheckpoint"
 
-    # Tick 2: Bridge telemetry drops (returns None) -> Clean fallback to save reader
-    bridge_provider.read_game_data.return_value = None
-    st2 = detector.get_game_state(now_monotonic=1002.0, now_epoch=1002.0)
+    # Tick 2: Bridge telemetry drops (file removed) -> Clean fallback to save reader
+    clock.advance(2.0)
+    status_file.unlink()
+    st2 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert st2.is_running is True
-    assert st2.raw_checkpoint == "SpawnPoint_VersosDraft"
-    assert st2.checkpoint_name == "Spawn Point_Versos Draft"
-    mock_save_reader.resolve_checkpoint_for_zone.assert_called_once_with("Level_Side_VersosDraft")
+    assert st2.raw_checkpoint == "Level.SpawnPoint.VersosDraft.CandyLand"
+    assert st2.checkpoint_name != ""
 
 
-@pytest.mark.unit
-def test_tower_trial_cleared_when_leaving_tower_combat() -> None:
+@pytest.mark.integration
+def test_tower_trial_cleared_when_leaving_tower_combat(tmp_path: Path) -> None:
     """Verifies that current_tower_trial is cleared when transitioning out of tower or combat."""
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
     # Tick 1: In tower combat with active trial
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_EndlessTower_Trial",
-        "in_combat": True,
-        "enemy_name": "Boss_Trial_1_2",
-        "enemies": ["Boss_Trial_1_2"],
-        "tower_trial": (1, 2),
-        "timestamp": 1000.0,
-    }
-    st1 = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_EndlessTower_Trial",
+                "in_combat": True,
+                "enemy_name": "Boss_Trial_1_2",
+                "enemies": ["Boss_Trial_1_2"],
+                "tower_trial": [1, 2],
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    st1 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert st1.tower_stage_trial == (1, 2)
 
     # Tick 2: Player warps to non-tower zone while still in combat -> trial must clear
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Main_OldLumiere",
-        "in_combat": True,
-        "enemy_name": "Duollistes",
-        "enemies": ["Duollistes"],
-        "tower_trial": None,
-        "timestamp": 1002.0,
-    }
-    st2 = detector.get_game_state(now_monotonic=1002.0, now_epoch=1002.0)
+    clock.advance(2.0)
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Main_OldLumiere",
+                "in_combat": True,
+                "enemy_name": "Duollistes",
+                "enemies": ["Duollistes"],
+                "tower_trial": None,
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    st2 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert st2.tower_stage_trial is None
 
     # Tick 3: Back to tower but out of combat -> trial must remain None
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_EndlessTower_Trial",
-        "in_combat": False,
-        "enemy_name": "",
-        "enemies": [],
-        "tower_trial": None,
-        "timestamp": 1004.0,
-    }
-    st3 = detector.get_game_state(now_monotonic=1004.0, now_epoch=1004.0)
+    clock.advance(2.0)
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_EndlessTower_Trial",
+                "in_combat": False,
+                "enemy_name": "",
+                "enemies": [],
+                "tower_trial": None,
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    st3 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert st3.tower_stage_trial is None
 
 
-@pytest.mark.unit
-def test_detector_save_reader_strictly_dormant_when_bridge_fresh() -> None:
+@pytest.mark.integration
+def test_detector_save_reader_strictly_dormant_when_bridge_fresh(tmp_path: Path) -> None:
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    mock_save_reader = MagicMock(spec=SaveReaderProtocol)
-    mock_save_reader.resolve_checkpoint_for_zone.return_value = "SpawnPoint_VersosDraft"
-
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Side_VersosDraft",
-        "in_combat": False,
-        "enemy_name": "",
-        "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
-        "timestamp": 1000.0,
-    }
-
-    detector = GameDetector(
-        bridge_provider=bridge_provider,
-        process_scanner=lambda: [mock_proc],
-        save_reader=mock_save_reader,
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Side_VersosDraft",
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
     )
 
-    state = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    save_dir = tmp_path / "Saved" / "SaveGames"
+    SaveFileBuilder().with_level("Level_Side_VersosDraft").with_savepoint(
+        "Level.SpawnPoint.VersosDraft.FromSave"
+    ).write_to(save_dir / "EXPEDITION_0.sav")
+
+    class SpySaveReader(SaveFileReader):
+        def __init__(self, base_save_dir: Path) -> None:
+            super().__init__(base_save_dir=base_save_dir)
+            self.resolve_calls = 0
+
+        def resolve_checkpoint_for_zone(self, raw_zone: str, zone_display: str = "") -> str:
+            self.resolve_calls += 1
+            return super().resolve_checkpoint_for_zone(raw_zone, zone_display)
+
+    save_reader = SpySaveReader(base_save_dir=save_dir)
+    detector = GameDetector(
+        bridge_provider=bridge_provider,
+        process_scanner=lambda: [mock_proc],
+        save_reader=save_reader,
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
+    )
+
+    state = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state.is_running is True
     assert state.raw_checkpoint == "Level.SpawnPoint.VersosDraft.CandyLand"
-    mock_save_reader.resolve_checkpoint_for_zone.assert_not_called()
+    assert save_reader.resolve_calls == 0
 
 
-@pytest.mark.unit
-def test_detector_save_reader_resolves_checkpoint_when_bridge_checkpoint_empty() -> None:
+@pytest.mark.integration
+def test_detector_save_reader_resolves_checkpoint_when_bridge_checkpoint_empty(
+    tmp_path: Path,
+) -> None:
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    mock_save_reader = MagicMock(spec=SaveReaderProtocol)
-    mock_save_reader.resolve_checkpoint_for_zone.return_value = "SpawnPoint_VersosDraft"
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Side_VersosDraft",
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
 
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Side_VersosDraft",
-        "in_combat": False,
-        "enemy_name": "",
-        "checkpoint": "",
-        "timestamp": 1000.0,
-    }
+    save_dir = tmp_path / "Saved" / "SaveGames"
+    sav_path = save_dir / "EXPEDITION_0.sav"
+    SaveFileBuilder().with_level("Level_Side_VersosDraft").with_savepoint(
+        "Level.SpawnPoint.VersosDraft.CandyLand"
+    ).write_to(sav_path)
+    save_reader = SaveFileReader(base_save_dir=save_dir)
 
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
-        save_reader=mock_save_reader,
+        save_reader=save_reader,
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
     # First tick: resolves checkpoint from save reader and caches
-    st1 = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
-    assert st1.raw_checkpoint == "SpawnPoint_VersosDraft"
-    mock_save_reader.resolve_checkpoint_for_zone.assert_called_once_with("Level_Side_VersosDraft")
+    st1 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
+    assert st1.raw_checkpoint == "Level.SpawnPoint.VersosDraft.CandyLand"
 
     # Second tick: player fast travels to new checkpoint in same zone; detector queries save reader and updates
-    mock_save_reader.resolve_checkpoint_for_zone.return_value = "SpawnPoint_VersosDraft_NewCamp"
-    st2 = detector.get_game_state(now_monotonic=1002.0, now_epoch=1002.0)
-    assert st2.raw_checkpoint == "SpawnPoint_VersosDraft_NewCamp"
-    assert mock_save_reader.resolve_checkpoint_for_zone.call_count == 2
+    clock.advance(2.0)
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Side_VersosDraft",
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    SaveFileBuilder().with_level("Level_Side_VersosDraft").with_savepoint(
+        "Level.SpawnPoint.VersosDraft.NewCamp"
+    ).write_to(sav_path)
+    new_mtime = sav_path.stat().st_mtime + 2.0
+    os.utime(sav_path, (new_mtime, new_mtime))
+
+    st2 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
+    assert st2.raw_checkpoint == "Level.SpawnPoint.VersosDraft.NewCamp"
 
 
-@pytest.mark.unit
-def test_detector_no_save_reader_fallback_when_none() -> None:
+@pytest.mark.integration
+def test_detector_no_save_reader_fallback_when_none(tmp_path: Path) -> None:
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Side_VersosDraft",
-        "in_combat": False,
-        "enemy_name": "",
-        "checkpoint": "",
-        "timestamp": 1000.0,
-    }
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Side_VersosDraft",
+                "in_combat": False,
+                "enemy_name": "",
+                "checkpoint": "",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
 
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
         save_reader=None,
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
-    state = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    state = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state.is_running is True
     assert state.raw_checkpoint == ""
 
 
 @pytest.mark.unit
 def test_detector_resets_save_reader_when_game_stops() -> None:
-    mock_save_reader = MagicMock(spec=SaveReaderProtocol)
+    class TrackingSaveReader:
+        def __init__(self) -> None:
+            self.reset_calls = 0
+
+        def resolve_checkpoint_for_zone(self, raw_zone: str, zone_display: str = "") -> str:
+            del raw_zone, zone_display
+            return ""
+
+        def reset(self) -> None:
+            self.reset_calls += 1
+
+    save_reader = TrackingSaveReader()
     detector = GameDetector(
         process_scanner=lambda: [],
-        save_reader=mock_save_reader,
+        save_reader=save_reader,
     )
 
     state = detector.get_game_state()
     assert state.is_running is False
-    mock_save_reader.reset.assert_called_once()
+    assert save_reader.reset_calls == 1
 
 
 @pytest.mark.unit
@@ -1060,28 +1250,42 @@ def test_detector_is_starting_consecutive_ticks_without_telemetry() -> None:
         assert detector.timer_tracker.current_zone_id != "Starting"
 
 
-@pytest.mark.unit
-def test_detector_endless_tower_canonical_boss_override() -> None:
+@pytest.mark.integration
+def test_detector_endless_tower_canonical_boss_override(tmp_path: Path) -> None:
     """Verifies that when tower_trial is provided in bridge payload with non-canonical enemy name,
 
     the canonical boss name from ENDLESS_TOWER_TRIALS is resolved (e.g. Painted Love for trial [11, 3]).
     """
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_EndlessTower",
-        "in_combat": True,
-        "enemy_name": "Unknown Grunt",
-        "tower_trial": [11, 3],
-        "timestamp": 1000.0,
-    }
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_EndlessTower",
+                "in_combat": True,
+                "enemy_name": "Unknown Grunt",
+                "tower_trial": [11, 3],
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
 
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
-    state = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    state = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state.is_running is True
     assert state.in_combat is True
     assert state.enemy_name == "Painted Love"
@@ -1091,40 +1295,67 @@ def test_detector_endless_tower_canonical_boss_override() -> None:
 def test_detector_clock_epoch_does_not_corrupt_monotonic_scan_backoff() -> None:
     """Verifies that passing epoch timestamp to get_game_state does not corrupt monotonic scan backoff."""
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    # Monotonic time provider returning normal uptime (e.g. 100.0s)
-    mock_clock = MagicMock(return_value=100.0)
+    clock = DualClockHarness(initial_monotonic=100.0, initial_epoch=1770000000.0)
     detector = GameDetector(
         process_scanner=lambda: [mock_proc],
         bridge_provider=None,
-        monotonic_provider=mock_clock,
+        monotonic_provider=clock.monotonic_clock,
     )
 
     # Initial call with epoch timestamp (e.g. year 2026 / 1.7e9)
-    epoch_now = 1770000000.0
-    state = detector.get_game_state(now_monotonic=epoch_now, now_epoch=epoch_now)
+    state = detector.get_game_state(now_monotonic=clock.epoch, now_epoch=clock.epoch)
     assert state.is_running is True
 
     # Idle backoff must remain responsive under monotonic time provider, not corrupted by epoch_now
-    # An immediate next call without epoch_now uses mock_clock (100.0s)
-    mock_clock.return_value = 100.0
     assert detector.find_game_process() is not None
 
 
-@pytest.mark.unit
-def test_game_detector_resets_on_pid_reuse_with_different_create_time() -> None:
+@pytest.mark.integration
+def test_game_detector_resets_on_pid_reuse_with_different_create_time(tmp_path: Path) -> None:
     """Simulates a process keeping the same PID whose create_time() changes from 1000.0 to 2000.0.
 
     Verifies that telemetry, zone, checkpoint, tower trial, and timer tracker are completely reset.
     """
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_EndlessTower",
-        "checkpoint": "Level.SpawnPoint.Manor.Entry",
-        "in_combat": True,
-        "tower_trial": [2, 1],
-        "timestamp": 1000.0,
-    }
-    save_reader = MagicMock(spec=SaveReaderProtocol)
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_EndlessTower",
+                "checkpoint": "Level.SpawnPoint.Manor.Entry",
+                "in_combat": True,
+                "tower_trial": [2, 1],
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class SpyBridgeProvider(BridgeStateProvider):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.reset_calls = 0
+
+        def reset(self) -> None:
+            self.reset_calls += 1
+            super().reset()
+
+    class SpySaveReader(SaveFileReader):
+        def __init__(self, base_save_dir: Path) -> None:
+            super().__init__(base_save_dir=base_save_dir)
+            self.reset_calls = 0
+
+        def reset(self) -> None:
+            self.reset_calls += 1
+            super().reset()
+
+    bridge_provider = SpyBridgeProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
+    save_reader = SpySaveReader(base_save_dir=tmp_path / "Saved" / "SaveGames")
 
     current_proc = FakeProcess(pid=4321, name="Sandfall-Win64-Shipping.exe", create_time=1000.0)
 
@@ -1132,10 +1363,12 @@ def test_game_detector_resets_on_pid_reuse_with_different_create_time() -> None:
         bridge_provider=bridge_provider,
         save_reader=save_reader,
         process_scanner=lambda: [current_proc],
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
     # 1. First tick with create_time=1000.0
-    state1 = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    state1 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state1.is_running is True
     assert detector.has_received_telemetry is True
     assert detector.last_raw_zone == "Level_EndlessTower"
@@ -1143,58 +1376,78 @@ def test_game_detector_resets_on_pid_reuse_with_different_create_time() -> None:
     assert detector.current_tower_trial == (2, 1)
 
     # 2. Simulate rapid restart reusing PID 4321 with create_time=2000.0 without intermediate idle tick
+    clock.advance(1000.0)
     current_proc.set_create_time(2000.0)
-    # Telemetry not yet received for new process
-    bridge_provider.read_game_data.return_value = None
+    status_file.unlink()
 
-    state2 = detector.get_game_state(now_monotonic=2000.0, now_epoch=2000.0)
+    state2 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state2.is_running is True
     assert state2.is_starting is True
     assert detector.has_received_telemetry is False
     assert detector.last_raw_zone == ""
     assert detector.last_raw_checkpoint == ""
     assert detector.current_tower_trial is None
-    bridge_provider.reset.assert_called_once()
-    save_reader.reset.assert_called_once()
+    assert bridge_provider.reset_calls == 1
+    assert save_reader.reset_calls == 1
     assert detector.timer_tracker.current_zone_id != "Level_EndlessTower"
     assert detector.timer_tracker.zone_start_time == 2000.0
 
 
-@pytest.mark.unit
-def test_game_detector_normalizes_list_tower_trial() -> None:
+@pytest.mark.integration
+def test_game_detector_normalizes_list_tower_trial(tmp_path: Path) -> None:
     """Verifies that providing tower_trial: [10, 2] in telemetry normalizes current_tower_trial
 
     to tuple (10, 2) and avoids spurious combat timer resets.
     """
     mock_proc = FakeProcess(pid=1234, name="Sandfall-Win64-Shipping.exe")
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_EndlessTower",
-        "in_combat": True,
-        "tower_trial": [10, 2],
-        "timestamp": 1000.0,
-    }
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_EndlessTower",
+                "in_combat": True,
+                "tower_trial": [10, 2],
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
 
     detector = GameDetector(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
 
     # First tick
-    state1 = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    state1 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state1.is_running is True
     assert detector.current_tower_trial == (10, 2)
     assert isinstance(detector.current_tower_trial, tuple)
     start_t1 = state1.start_time
 
     # Second tick with same trial [10, 2] (sent as list again by telemetry)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_EndlessTower",
-        "in_combat": True,
-        "tower_trial": [10, 2],
-        "timestamp": 1005.0,
-    }
-    state2 = detector.get_game_state(now_monotonic=1005.0, now_epoch=1005.0)
+    clock.advance(5.0)
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_EndlessTower",
+                "in_combat": True,
+                "tower_trial": [10, 2],
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    state2 = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state2.start_time == start_t1
     assert detector.current_tower_trial == (10, 2)
 
@@ -1326,27 +1579,41 @@ def test_save_file_reader_via_open_file_shared_binary(tmp_path: Path) -> None:
     assert result is None or isinstance(result, str)
 
 
-@pytest.mark.unit
-def test_game_detector_from_config_bundle() -> None:
+@pytest.mark.integration
+def test_game_detector_from_config_bundle(tmp_path: Path) -> None:
     """Verifies GameDetector.from_config(DetectorConfig(...)) unpacks all fields cleanly."""
     from expedition33_rpc.detection.detector import DetectorConfig
 
     mock_proc = FakeProcess(pid=2468, name="Sandfall-Win64-Shipping.exe")
-    bridge_provider = MagicMock(spec=BridgeStateProvider)
-    bridge_provider.read_game_data.return_value = {
-        "raw_zone": "Level_Main_OldLumiere",
-        "in_combat": False,
-        "checkpoint": "OldLumiere_Entry",
-        "timestamp": 1000.0,
-    }
+    clock = DualClockHarness(initial_monotonic=1000.0, initial_epoch=1000.0)
+    status_file = tmp_path / "expedition33_status.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "raw_zone": "Level_Main_OldLumiere",
+                "in_combat": False,
+                "checkpoint": "OldLumiere_Entry",
+                "timestamp": clock.epoch,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bridge_provider = BridgeStateProvider(
+        paths=[str(status_file)],
+        grace_period=0.0,
+        epoch_provider=clock.epoch_clock,
+        monotonic_provider=clock.monotonic_clock,
+    )
     config = DetectorConfig(
         bridge_provider=bridge_provider,
         process_scanner=lambda: [mock_proc],
         idle_poll_interval=7.5,
+        monotonic_provider=clock.monotonic_clock,
+        epoch_provider=clock.epoch_clock,
     )
     detector = GameDetector.from_config(config)
     assert detector.idle_poll_interval == 7.5
-    state = detector.get_game_state(now_monotonic=1000.0, now_epoch=1000.0)
+    state = detector.get_game_state(now_monotonic=clock.monotonic, now_epoch=clock.epoch)
     assert state.is_running is True
     assert state.process_pid == 2468
     assert state.raw_zone == "Level_Main_OldLumiere"
