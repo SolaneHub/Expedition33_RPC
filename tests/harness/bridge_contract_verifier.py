@@ -244,9 +244,10 @@ class BridgeContractInspector:
                 r"function \1",
                 content,
             )
+            status_path_literal = json.dumps(str(status_file))
             patched = re.sub(
                 r"local\s+status_path\s*=\s*[^\n]+",
-                f"local status_path = {json.dumps(str(status_file))}",
+                lambda _m: f"local status_path = {status_path_literal}",
                 patched,
                 count=1,
             )
