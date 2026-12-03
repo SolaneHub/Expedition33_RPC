@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.8.2] - 2026-12-03
+
+### CI, Release Pipeline & Quality Gates
+- **Testable Release Script & Lua Runtime Gate (`.github/scripts/release_artifacts.py`, `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `tests/ci/`)**:
+  - Extracted inline SHA-256 checksum and release-notes generation into `.github/scripts/release_artifacts.py` with dedicated CI test coverage (`tests/ci/test_release_artifacts.py`).
+  - Added Lua installation and `REQUIRE_LUA_RUNTIME=1` enforcement to `release.yml`, enabled `--strict-sla` in both CI and Release workflows, and added an AST gate ensuring every test declares an explicit tier marker (`unit`, `integration`, `ci`, or `soak`).
+  - Optimized `tools/run_matrix.py` to invoke active venv tools directly, removed the redundant `tools/pre_commit.py` wrapper, and aligned `pyproject.toml` classifiers with the Python 3.12 CI matrix.
+
+### Platform Backoff & Test Harness Consolidation
+- **Adaptive Pipe Polling & Behavioral Harnesses (`core.platform`, `tests/harness/`, `tests/detection/`, `tests/core/`)**:
+  - Replaced fixed 1 ms polling in `peek_named_pipe_ready()` with deadline-clamped adaptive backoff (`1 ms` to `15 ms`).
+  - Wired `TelemetryContentionSimulator` into deterministic contention integration tests and migrated mock-heavy tests in `test_detector.py`, `test_core_lifecycle.py`, and `test_settings.py` onto public contracts and existing test harnesses.
+
 ## [v2.8.1] - 2026-12-02
 
 ### Discord IPC Hardening & Configuration Bundles
