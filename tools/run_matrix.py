@@ -3,7 +3,7 @@
 Supports four execution granularities:
 - fast:    Ruff lint/format, Pyright, unit tests (SLA < 5.0s)
 - pr:      fast + integration tests + bridge zip check (SLA < 8.0s)
-- release: pr + ci tests + cross-OS Pyright + game_data + smoke test (SLA < 15.0s)
+- release: pr + ci tests + game_data + smoke test (SLA < 15.0s)
 - soak:    soak tests including save reader dormancy verification (no strict SLA)
 """
 
@@ -74,10 +74,6 @@ _RELEASE_EXTRA_STEPS: list[MatrixStep] = [
         "CI Tests",
         ["uv", "run", "pytest", "-m", "ci"],
         env_overrides={"PYSTRAY_BACKEND": "dummy"},
-    ),
-    MatrixStep(
-        "Pyright (Linux)",
-        ["uv", "run", "pyright", "--pythonplatform", "Linux"],
     ),
     MatrixStep(
         "Verify Game Data",

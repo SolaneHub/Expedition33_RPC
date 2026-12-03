@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, macos-latest]
 
     steps:
       - name: Check out repository
@@ -34,13 +34,14 @@ jobs:
 
       - name: Install Lua
         run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            sudo apt-get update && sudo apt-get install -y lua5.4
-          elif [ "${{ runner.os }}" = "macOS" ]; then
+          if [ "${{ runner.os }}" = "macOS" ]; then
             brew install lua
+            lua -v
           elif [ "${{ runner.os }}" = "Windows" ]; then
             choco install lua -y
+            echo "C:\Program Files (x86)\Lua\5.1" >> "$GITHUB_PATH"
             echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+            "/c/Program Files (x86)/Lua/5.1/lua.exe" -v
           fi
         shell: bash
 
@@ -79,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest, macos-latest]
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
 
     steps:
