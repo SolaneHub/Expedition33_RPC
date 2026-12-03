@@ -267,10 +267,10 @@ To guarantee instantaneous developer iteration alongside absolute CI stability, 
 | :--- | :--- | :--- | :---: | :--- |
 | **Tier 1: Fast Track** | `fast` (`unit`) | Ruff lint/format, Pyright, and pure in-memory unit tests (`unit < 2.0s`); no filesystem I/O, no time delays, zero system calls. | **< 5.0s** | `uv run python tools/run_matrix.py --tier fast` |
 | **Tier 2: PR Gate** | `pr` (`integration`) | `fast` + integration tests (`integration < 5.0s`) + `tools/build_bridge_zip.py --check`. | **< 8.0s** | `uv run python tools/run_matrix.py --tier pr` |
-| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram tests + cross-OS Pyright (Windows/Linux) + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
+| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram tests + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
 | **Tier 4: Soak (Opt-in)** | `soak` | Long-running soak tests and `tests/detection/test_save_reader_dormancy.py`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
-This enables sub-second, 100% deterministic end-to-end integration test execution across macOS, Linux, and Windows in CI without requiring the game or Discord to be installed.
+This enables sub-second, 100% deterministic end-to-end integration test execution across macOS and Windows in CI without requiring the game or Discord to be installed.
 
 ---
 

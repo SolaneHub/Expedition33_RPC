@@ -9,7 +9,7 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
 - **4-Tier Verification Matrix (`tools/run_matrix.py`)**:
   - `uv run python tools/run_matrix.py --tier fast` *(SLA < 5.0s: lint, format, pyright, unit)*
   - `uv run python tools/run_matrix.py --tier pr` *(SLA < 8.0s: fast + integration + `build_bridge_zip.py --check`)*
-  - `uv run python tools/run_matrix.py --tier release` *(SLA < 15.0s: pr + CI tests + Win/Linux pyright + game_data + smoke)*
+  - `uv run python tools/run_matrix.py --tier release` *(SLA < 15.0s: pr + CI tests + game_data + smoke)*
   - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: soak tests + save reader dormancy)*
   - Add `--strict-sla` to fail the run if any tier exceeds its SLA budget.
   *(Note: `tools/pre_commit.py` is a thin wrapper around `--tier fast`)*
