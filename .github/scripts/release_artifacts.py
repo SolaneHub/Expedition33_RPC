@@ -46,6 +46,22 @@ def _normalize_tag(version: str) -> str:
     return version if version.startswith("v") else f"v{version}"
 
 
+def _read_package_version(version_path: Path) -> str | None:
+    if not version_path.exists():
+        return None
+    try:
+        with open(version_path, encoding="utf-8") as f:
+            for line in f:
+                line_clean = line.strip()
+                if line_clean.startswith("__version__"):
+                    ver = line_clean.split("=", 1)[1].strip().strip('"').strip("'")
+                    if ver:
+                        return ver
+    except Exception as exc:
+        print(f"[Warning] Failed reading {version_path}: {exc}", file=sys.stderr)
+    return None
+
+
 def resolve_release_tag(
     input_tag: str = "",
     ref_name: str = "",
@@ -77,17 +93,9 @@ def resolve_release_tag(
                 file=sys.stderr,
             )
 
-    if version_path.exists():
-        try:
-            with open(version_path, encoding="utf-8") as f:
-                for line in f:
-                    line_clean = line.strip()
-                    if line_clean.startswith("__version__"):
-                        ver = line_clean.split("=", 1)[1].strip().strip('"').strip("'")
-                        if ver:
-                            return _normalize_tag(ver)
-        except Exception as exc:
-            print(f"[Warning] Failed reading {version_path}: {exc}", file=sys.stderr)
+    ver = _read_package_version(version_path)
+    if ver:
+        return _normalize_tag(ver)
 
     raise ValueError(
         "Unable to resolve release version. Neither input tag/ref, pyproject.toml, "
@@ -157,6 +165,16 @@ def _cmd_release_notes(args: argparse.Namespace) -> int:
         )
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    package_version = _read_package_version(Path(args.version_file))
+    tag_version = tag.lstrip("v")
+    if package_version is not None and tag_version != package_version:
+        print(
+            f"Error: Release tag version '{tag_version}' does not match "
+            f"_version.py '__version__' ('{package_version}').",
+            file=sys.stderr,
+        )
         return 1
 
     changelog_content = Path(args.changelog).read_text(encoding="utf-8")
