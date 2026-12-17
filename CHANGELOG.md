@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.8.3] - 2026-12-17
+
+### Core, Detection & Discord IPC Hardening
+- **Unified Constructors & Game Data Caching (`core.orchestrator`, `core.presence`, `detection.detector`, `detection.game_data`)**:
+  - Removed `OrchestratorConfig`/`OrchestratorDeps`/`DetectorConfig` wrapper bundles in favor of direct keyword/dependency injection constructors.
+  - Replaced `.__class__` module proxy mutation in `game_data.py` with PEP 562 `__getattr__`, single-copy `_get_snapshot()` caching, and an O(1) Endless Tower boss index.
+- **Discord Idle-Standby & Tray Worker Helper (`integrations.discord_rpc`, `ui.tray_app`)**:
+  - Enforced idle-standby (`IDLE_PRESENCE_STATE`) to skip pipe-probing when idle, replaced string fingerprints with structured `PresenceFingerprint` tuples, and enforced `MAX_FRAME_LENGTH` on frame encoding.
+  - Extracted `_spawn_named_worker` in `ExpeditionTrayApp` for bridge install/toggle workers.
+
+### CI Gates & Test Harness Migration
+- **Architectural & Lua Gates + Harness Consolidation (`tests/ci/`, `tests/core/`, `tests/detection/`, `tests/integrations/`, `tests/unit/`, `AGENTS.md`, `ARCHITECTURE.md`)**:
+  - Added CI checks prohibiting `.__class__` assignments in `src/`, verifying `DiscordFrameCodec.encode` size caps, and validating `bridge/scripts/main.lua` syntax via `luac`/`lua`.
+  - Migrated mock-heavy unit/integration tests onto deterministic test harnesses and `monkeypatch`, and aligned `AGENTS.md` and `ARCHITECTURE.md`.
+
 ## [v2.8.2] - 2026-12-03
 
 ### CI, Release Pipeline & Quality Gates
