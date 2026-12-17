@@ -68,7 +68,7 @@ class MockReleaseHTTPHandler(http.server.BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def mock_release_server() -> Generator[tuple[str, type[MockReleaseHTTPHandler]], None, None]:
+def mock_release_server() -> Generator[tuple[str, type[MockReleaseHTTPHandler]]]:
     """Spawns an in-process daemon HTTPServer on an ephemeral port (127.0.0.1:0)."""
 
     class ConfigurableHandler(MockReleaseHTTPHandler):

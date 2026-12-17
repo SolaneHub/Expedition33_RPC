@@ -628,7 +628,7 @@ def test_no_zombie_shims_or_spec_files() -> None:
         if res.returncode == 0:
             tracked = [line.strip() for line in res.stdout.splitlines() if line.strip()]
             assert not tracked, f"Tracked .spec files in git: {tracked}"
-    except (FileNotFoundError, PermissionError):
+    except FileNotFoundError, PermissionError:
         pass
 
 

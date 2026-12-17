@@ -41,7 +41,7 @@ def _find_win64_from_running_processes(
                 target_dir = os.path.dirname(os.path.abspath(exe_path))
                 if os.path.basename(target_dir).lower() in ("win64", "wingdk"):
                     return target_dir
-        except (psutil.NoSuchProcess, psutil.AccessDenied, Exception):
+        except psutil.NoSuchProcess, psutil.AccessDenied, Exception:
             continue
     return None
 

@@ -52,14 +52,14 @@ def run_smoke_test(
         parsed_game_data: object = json.loads(Path(game_data_json).read_text(encoding="utf-8"))
         if not isinstance(parsed_game_data, dict) or not parsed_game_data:
             sys.exit(1)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
         sys.exit(1)
 
     try:
         with zipfile.ZipFile(bridge_zip, "r") as zf:
             if "ue4ss/Mods/Expedition33RPC/scripts/main.lua" not in zf.namelist():
                 sys.exit(1)
-    except (OSError, zipfile.BadZipFile):
+    except OSError, zipfile.BadZipFile:
         sys.exit(1)
 
     def _run_with_settings(target_settings_path: Path) -> None:

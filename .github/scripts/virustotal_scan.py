@@ -418,7 +418,7 @@ def main() -> int:
                 parts = ratio_raw.split("/")
                 clean_cnt = int(parts[0].strip())
                 total_cnt = int(parts[1].split()[0].strip())
-            except (ValueError, IndexError):
+            except ValueError, IndexError:
                 clean_cnt = 0
                 total_cnt = 0
         positives_cnt = max(0, total_cnt - clean_cnt)

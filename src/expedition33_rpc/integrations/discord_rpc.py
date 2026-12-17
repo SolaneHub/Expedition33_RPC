@@ -308,7 +308,7 @@ class DiscordIPCClient:
                         self._close_handles(pipe, sock)
                         return connect_result
                     self._close_handles(pipe, sock)
-                except (OSError, ValueError, ConnectionError):
+                except OSError, ValueError, ConnectionError:
                     self._close_handles(pipe, sock)
                     should_sleep = attempt < num_attempts - 1
                 except Exception:

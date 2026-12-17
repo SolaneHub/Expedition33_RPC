@@ -298,7 +298,7 @@ class GameDetector:
                     if proc.is_running() and proc.name().lower() in self.target_process_names:
                         self._resolve_and_cache_process_paths(proc)
                         return proc
-                except (psutil.NoSuchProcess, psutil.AccessDenied, Exception):
+                except psutil.NoSuchProcess, psutil.AccessDenied, Exception:
                     pass
             self.cached_pid = None
             self._cached_create_time = None
@@ -334,7 +334,7 @@ class GameDetector:
                     self.cached_pid = proc.pid
                     self._resolve_and_cache_process_paths(proc)
                     return proc
-            except (psutil.NoSuchProcess, psutil.AccessDenied, Exception):
+            except psutil.NoSuchProcess, psutil.AccessDenied, Exception:
                 continue
         self.game_exe_path = None
         self.game_win64_dir = None
@@ -493,7 +493,7 @@ class GameDetector:
                                 int(trial_seq[0]),
                                 int(trial_seq[1]),
                             )
-                        except (ValueError, TypeError):
+                        except ValueError, TypeError:
                             normalized_trial = str(trial_seq)
                     else:
                         normalized_trial = str(trial_seq)

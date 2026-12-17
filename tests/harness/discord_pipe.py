@@ -477,7 +477,7 @@ class MockDiscordServer:
                             resp_op, resp_payload = resp
                             resp_frame = DiscordFrameCodec.encode(resp_op, resp_payload)
                             _winapi.WriteFile(pipe_handle, resp_frame)
-                except (BrokenPipeError, EOFError, OSError):
+                except BrokenPipeError, EOFError, OSError:
                     pass
                 finally:
                     if self._running:
@@ -565,7 +565,7 @@ class MockDiscordServer:
                             resp_op, resp_payload = resp
                             resp_frame = DiscordFrameCodec.encode(resp_op, resp_payload)
                             conn.sendall(resp_frame)
-                except (BrokenPipeError, EOFError, OSError):
+                except BrokenPipeError, EOFError, OSError:
                     pass
                 finally:
                     with contextlib.suppress(Exception):

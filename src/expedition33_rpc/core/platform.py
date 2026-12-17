@@ -174,7 +174,7 @@ class SingleInstanceLock:
             self._flock_file = f
             self._is_locked = True
             return True
-        except (BlockingIOError, OSError):
+        except BlockingIOError, OSError:
             if f is not None:
                 with contextlib.suppress(Exception):
                     f.close()
@@ -408,7 +408,7 @@ def peek_named_pipe_ready(
         if _msvcrt is not None:
             try:
                 handle = _msvcrt.get_osfhandle(pipe_or_fd)
-            except (AttributeError, OSError, ValueError):
+            except AttributeError, OSError, ValueError:
                 handle = pipe_or_fd
         else:
             handle = pipe_or_fd
@@ -419,7 +419,7 @@ def peek_named_pipe_ready(
                 fd = fileno_fn()
                 if isinstance(fd, int) and _msvcrt is not None:
                     handle = _msvcrt.get_osfhandle(fd)
-            except (AttributeError, OSError, ValueError):
+            except AttributeError, OSError, ValueError:
                 pass
 
     if handle is None or handle in (_INVALID_HANDLE_VALUE, -1, 0, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF):

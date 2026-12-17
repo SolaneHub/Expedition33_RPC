@@ -63,7 +63,7 @@ class BridgeStateProvider:
                             return cast("dict[str, Any]", data)
                 except FileNotFoundError:
                     break
-                except (PermissionError, json.JSONDecodeError, UnicodeDecodeError, OSError):
+                except PermissionError, json.JSONDecodeError, UnicodeDecodeError, OSError:
                     continue
                 except Exception:
                     break
@@ -124,7 +124,7 @@ class BridgeStateProvider:
                     if len(trial_items) == 2 and not any(isinstance(x, bool) for x in trial_items):
                         try:
                             tower_trial = (int(trial_items[0]), int(trial_items[1]))
-                        except (ValueError, TypeError):
+                        except ValueError, TypeError:
                             tower_trial = None
                 elif isinstance(raw_trial, str) and raw_trial:
                     tower_trial = raw_trial

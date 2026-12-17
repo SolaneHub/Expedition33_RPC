@@ -758,7 +758,7 @@ def test_adversarial_fuzz_generated_frames_and_non_dict_json_survive_without_oom
         try:
             op, _payload = DiscordFrameCodec.decode(raw)
             assert op not in VALID_OPCODES
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        except ValueError, UnicodeDecodeError, json.JSONDecodeError:
             pass
 
         spy = _SpyReadSizeTransport(raw)
