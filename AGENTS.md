@@ -32,7 +32,7 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
    - *Async Boundaries*: `UpdaterProtocol` runs in background thread (3.0s delay); `DiscordRPCManager` dirty-checks frames, enforces idle-standby (zero pipe-probing when game is off), caps `MAX_FRAME_LENGTH` (1 MiB) on encode and decode, and handles `evt="ERROR"`.
 4. **Dry-Run & Integration-First**: Test observable contracts via `tests/harness/` (`FakeProcess`, `GameSessionSimulator`, `DiscordPipeSimulator`, `HeadlessTrayHarness`, `DualClockHarness`, `FakeWinreg`, `FakeHttpOpener`).
 5. **Hard Stop on Semi-Reversible Choices**: Never add dependencies to `pyproject.toml` (frozen 3 runtime + 4 dev), alter `expedition33_status.json` schema, or mutate Discord `<II` framing without explicit approval.
-6. **Zero Suppressed Warnings, Zero Shims & Clean Module Proxies**: 100% Pyright `standard` compliance (`reportUnknownArgumentType`, `reportUnknownVariableType`). Zero `type: ignore`, `# noqa`, `compat_paths.py`, manual `.spec`, re-export shims, or `.__class__ =` module mutations (use PEP 562 `__getattr__`). Lua syntax gating is enforced in CI.
+6. **Zero Suppressed Warnings, Zero Shims & Clean Module Proxies**: 100% Pyright `strict` compliance (`reportUnknownArgumentType`, `reportUnknownVariableType`). Zero `type: ignore`, `# noqa`, `compat_paths.py`, manual `.spec`, re-export shims, or `.__class__ =` module mutations. Lua syntax gating is enforced in CI.
 
 ## 3. Code Conventions
 

@@ -32,7 +32,7 @@ src/expedition33_rpc/
 ├── core/                     # Application lifecycle, platform primitives & orchestrator
 │   ├── app.py                # Single-instance application bootstrap and clean shutdown
 │   ├── orchestrator.py       # Headless AppOrchestrator, UpdaterProtocol & unified callback lifecycle
-│   ├── platform.py           # OS abstraction: Win32 mutex, flock, CreateFileW 0x7, winreg
+│   ├── platform.py           # OS abstraction: SingleInstanceLock (Win32 mutex / flock), CreateFileW 0x7, winreg
 │   ├── presence.py           # Decoupled PresencePayload DTO & build_presence_payload (single-player wire)
 │   ├── resources.py          # PyInstaller bundle (_MEIPASS) and development path resolution
 │   ├── settings.py           # Persistent JSON user preferences
@@ -42,7 +42,7 @@ src/expedition33_rpc/
 ├── detection/                # Game telemetry ingestion, detection & normalization
 │   ├── bridge_provider.py    # BridgeStateProvider for non-blocking UE4SS JSON telemetry ingestion
 │   ├── detector.py           # GameDetector & immutable GameState derivation
-│   ├── game_data.py          # SSOT catalog accessors (single-copy cache, PEP 562 __getattr__), regexes & O(1) Endless Tower index
+│   ├── game_data.py          # SSOT catalog accessors (lazy per-language + en-US cache), regexes & O(1) Endless Tower index
 │   ├── language_reader.py    # Game language detection from UE5 config / OS locale
 │   ├── normalization.py      # Pure normalization routines for levels, checkpoints, and bosses
 │   ├── save_reader.py        # Checkpoint resolver & fallback parser for binary UE5 .sav files via mmap
@@ -266,9 +266,9 @@ To guarantee instantaneous developer iteration alongside absolute CI stability, 
 
 | Tier | Marker / Profile | Scope & Constraints | SLA | Command |
 | :--- | :--- | :--- | :---: | :--- |
-| **Tier 1: Fast Track** | `fast` (`unit`) | Ruff lint/format, Pyright, and pure in-memory unit tests (`unit < 2.0s`); no filesystem I/O, no time delays, zero system calls. | **< 5.0s** | `uv run python tools/run_matrix.py --tier fast` |
+| **Tier 1: Fast Track** | `fast` (`unit`) | Ruff lint/format (`C901`, `S110`, `S112`, `PLW0603`), Pyright `strict`, and pure in-memory unit tests (`unit < 2.0s`); no filesystem I/O, no time delays, zero system calls. | **< 5.0s** | `uv run python tools/run_matrix.py --tier fast` |
 | **Tier 2: PR Gate** | `pr` (`integration`) | `fast` + integration tests (`integration < 5.0s`) + `tools/build_bridge_zip.py --check`. | **< 8.0s** | `uv run python tools/run_matrix.py --tier pr` |
-| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram/Lua syntax tests + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
+| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram/Lua syntax tests + `verify_game_data.py` + `--smoke-test`. | **< 25.0s** | `uv run python tools/run_matrix.py --tier release` |
 | **Tier 4: Soak (Opt-in)** | `soak` | Long-running soak tests and `tests/detection/test_save_reader_dormancy.py`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
 This enables sub-second, 100% deterministic end-to-end integration test execution across macOS and Windows in CI without requiring the game or Discord to be installed.
