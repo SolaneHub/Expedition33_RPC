@@ -16,9 +16,9 @@ import os
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Self
 
 logger = logging.getLogger(__name__)
 
@@ -201,15 +201,15 @@ class SingleInstanceLock:
         self._release_posix()
         self._is_locked = False
 
-    def __enter__(self) -> SingleInstanceLock:
+    def __enter__(self) -> Self:
         self.acquire()
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.release()
 
 
-_GLOBAL_SINGLE_INSTANCE_LOCK = SingleInstanceLock()
+_global_single_instance_lock = SingleInstanceLock()
 
 
 def is_already_running(
@@ -217,24 +217,24 @@ def is_already_running(
     lock_path: Path | str | None = None,
 ) -> bool:
     """Checks if another instance of Expedition 33 RPC is already running across Windows (Named Mutex) and POSIX (flock)."""
-    global _GLOBAL_SINGLE_INSTANCE_LOCK
+    global _global_single_instance_lock
     if sys.platform == "win32":
         if mutex_name is not None:
-            _GLOBAL_SINGLE_INSTANCE_LOCK.release()
-            _GLOBAL_SINGLE_INSTANCE_LOCK = SingleInstanceLock(mutex_name=mutex_name)
-        return not _GLOBAL_SINGLE_INSTANCE_LOCK.acquire()
+            _global_single_instance_lock.release()
+            _global_single_instance_lock = SingleInstanceLock(mutex_name=mutex_name)
+        return not _global_single_instance_lock.acquire()
 
     if lock_path is not None:
-        _GLOBAL_SINGLE_INSTANCE_LOCK.release()
-        _GLOBAL_SINGLE_INSTANCE_LOCK = SingleInstanceLock(lock_path=lock_path)
-    return not _GLOBAL_SINGLE_INSTANCE_LOCK.acquire()
+        _global_single_instance_lock.release()
+        _global_single_instance_lock = SingleInstanceLock(lock_path=lock_path)
+    return not _global_single_instance_lock.acquire()
 
 
 def release_single_instance_lock() -> None:
     """Releases any single-instance mutex or file lock held by this process."""
-    global _GLOBAL_SINGLE_INSTANCE_LOCK
-    _GLOBAL_SINGLE_INSTANCE_LOCK.release()
-    _GLOBAL_SINGLE_INSTANCE_LOCK = SingleInstanceLock()
+    global _global_single_instance_lock
+    _global_single_instance_lock.release()
+    _global_single_instance_lock = SingleInstanceLock()
 
 
 # ---------------------------------------------------------------------------
@@ -292,10 +292,7 @@ if sys.platform == "win32":
 
 
 def read_file_shared_text(path: str | Path) -> str:
-    """Reads a text file allowing concurrent reads, writes, and deletions on Windows NTFS,
-
-    with graceful fallback for POSIX and standard file access.
-    """
+    """Read a text file allowing concurrent reads, writes, and deletions on Windows NTFS."""
     path_str = str(path)
     if sys.platform == "win32" and _kernel32 is not None and _msvcrt is not None:
         handle = _kernel32.CreateFileW(
@@ -337,11 +334,8 @@ def read_file_shared_text(path: str | Path) -> str:
 
 
 @contextlib.contextmanager
-def open_file_shared_binary(path: str | Path) -> Iterator[BinaryIO]:
-    """Opens a binary file allowing concurrent reads, writes, and deletions on Windows NTFS,
-
-    with graceful fallback for POSIX and standard file access.
-    """
+def open_file_shared_binary(path: str | Path) -> Generator[BinaryIO]:
+    """Open a binary file allowing concurrent reads, writes, and deletions on Windows NTFS."""
     path_str = str(path)
     if sys.platform == "win32" and _kernel32 is not None and _msvcrt is not None:
         handle = _kernel32.CreateFileW(

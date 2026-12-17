@@ -58,9 +58,9 @@ class BridgeStateProvider:
                 try:
                     content = _read_file_shared_text(p).strip()
                     if content:
-                        data = cast(dict[str, Any], json.loads(content))
+                        data: object = json.loads(content)
                         if isinstance(data, dict):
-                            return data
+                            return cast("dict[str, Any]", data)
                 except FileNotFoundError:
                     break
                 except (PermissionError, json.JSONDecodeError, UnicodeDecodeError, OSError):
@@ -112,7 +112,7 @@ class BridgeStateProvider:
 
                 raw_enemies = bridge.get("enemies")
                 enemies_list: list[str] = (
-                    [str(e) for e in cast(list[object], raw_enemies) if e]
+                    [str(e) for e in cast("list[object]", raw_enemies) if e]
                     if isinstance(raw_enemies, list)
                     else []
                 )
@@ -120,7 +120,7 @@ class BridgeStateProvider:
                 raw_trial = bridge.get("tower_trial")
                 tower_trial: TowerTrial | None = None
                 if isinstance(raw_trial, list):
-                    trial_items = cast(list[Any], raw_trial)
+                    trial_items = cast("list[Any]", raw_trial)
                     if len(trial_items) == 2 and not any(isinstance(x, bool) for x in trial_items):
                         try:
                             tower_trial = (int(trial_items[0]), int(trial_items[1]))
@@ -141,9 +141,8 @@ class BridgeStateProvider:
                 self._last_valid_data = data
                 self._last_valid_monotonic = self.monotonic_provider()
                 return data
-            else:
-                self._last_valid_data = None
-                return None
+            self._last_valid_data = None
+            return None
 
         # Transient glitch grace period: use monotonic time for duration measurement
         monotonic_now = self.monotonic_provider()

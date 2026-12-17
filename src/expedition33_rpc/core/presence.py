@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from expedition33_rpc.detection.detector import GameState
@@ -54,8 +54,8 @@ def format_location_name(game_state: GameState) -> str:
     zone_display = game_state.zone_name or strings["traveling"]
 
     if game_state.tower_stage_trial:
-        match game_state.tower_stage_trial:
-            case (stg, trl) if isinstance(stg, int) and isinstance(trl, int):
+        match cast("object", game_state.tower_stage_trial):
+            case (int() as stg, int() as trl):
                 trial_key = f"ST_BattleTowerStages_Stage_{stg:02d}_Trial_{trl:02d}"
                 lang_trials = game_data.TOWER_STAGES_BY_LANG.get(canon, {})
                 if canon in ("it", "en-US") or trial_key not in lang_trials:

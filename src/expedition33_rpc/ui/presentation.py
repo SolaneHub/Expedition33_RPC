@@ -102,7 +102,7 @@ def format_tray_combat_status(game_state: GameState, anti_spoiler: bool = False)
 
 __all__ = [
     "WIN32_MAX_TRAY_TITLE_LENGTH",
+    "format_tray_combat_status",
     "format_tray_title",
     "format_tray_zone_status",
-    "format_tray_combat_status",
 ]

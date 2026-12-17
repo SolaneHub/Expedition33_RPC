@@ -89,7 +89,7 @@ DEFAULT_TARGET_PROCESS_NAMES: tuple[str, ...] = (
 def _parse_target_process_names(data: dict[str, Any]) -> tuple[str, ...]:
     custom = data.get("target_process_names")
     if isinstance(custom, list) and custom:
-        custom_list = cast(list[object], custom)
+        custom_list = cast("list[object]", custom)
         names = tuple(str(p).strip().lower() for p in custom_list if str(p).strip())
         if names:
             return names
@@ -99,7 +99,7 @@ def _parse_target_process_names(data: dict[str, Any]) -> tuple[str, ...]:
 def _parse_main_menu_tokens(data: dict[str, Any]) -> frozenset[str]:
     custom = data.get("main_menu_tokens")
     if isinstance(custom, list) and custom:
-        custom_list = cast(list[object], custom)
+        custom_list = cast("list[object]", custom)
         tokens = frozenset(str(tok).strip().lower() for tok in custom_list if str(tok).strip())
         if tokens:
             return tokens
@@ -284,8 +284,8 @@ ENDLESS_TOWER_TRIALS: tuple[TrialDefinition, ...]
 
 __all__ = [
     "ALL_SUPPORTED_LANGUAGES",
-    "CONTEXTUAL_CHECKPOINTS",
     "CHECKPOINT_NAMES_BY_LANG",
+    "CONTEXTUAL_CHECKPOINTS",
     "DEFAULT_MAIN_MENU_TOKENS",
     "DEFAULT_TARGET_PROCESS_NAMES",
     "ENDLESS_TOWER_TRIALS",
@@ -294,9 +294,9 @@ __all__ = [
     "MAIN_MENU_TOKENS",
     "TARGET_PROCESS_NAMES",
     "TOWER_STAGES_BY_LANG",
+    "ZONE_NAME_OVERRIDES_BY_LANG",
     "TowerTrial",
     "TrialDefinition",
-    "ZONE_NAME_OVERRIDES_BY_LANG",
     "clear_game_data_cache",
     "get_endless_tower_boss_index",
     "get_game_data",

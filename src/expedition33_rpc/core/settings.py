@@ -44,12 +44,13 @@ class SettingsService:
         with self._lock:
             if self.path.is_file():
                 try:
-                    raw_loaded = cast(
-                        dict[str, Any], json.loads(self.path.read_text(encoding="utf-8"))
-                    )
+                    raw_loaded: object = json.loads(self.path.read_text(encoding="utf-8"))
                     if isinstance(raw_loaded, dict):
-                        self._raw_data = dict(raw_loaded)
-                        self._anti_spoiler = bool(raw_loaded.get("anti_spoiler", False))
+                        typed_loaded = {
+                            str(k): v for k, v in cast("dict[object, object]", raw_loaded).items()
+                        }
+                        self._raw_data = typed_loaded
+                        self._anti_spoiler = bool(typed_loaded.get("anti_spoiler", False))
                         return self._anti_spoiler
                 except Exception:
                     pass
@@ -65,10 +66,13 @@ class SettingsService:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 if self.path.is_file():
                     with contextlib.suppress(Exception):
-                        loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                        loaded: object = json.loads(self.path.read_text(encoding="utf-8"))
                         if isinstance(loaded, dict):
-                            loaded.update(self._raw_data)
-                            self._raw_data = loaded
+                            merged = {
+                                str(k): v for k, v in cast("dict[object, object]", loaded).items()
+                            }
+                            merged.update(self._raw_data)
+                            self._raw_data = merged
 
                 payload = dict(self._raw_data)
                 payload["schema_version"] = SETTINGS_SCHEMA_VERSION

@@ -267,7 +267,7 @@ class GameDetector:
             return
         try:
             exe = proc.exe()
-            if exe and isinstance(exe, str):
+            if exe:
                 self.game_exe_path = os.path.normpath(exe)
                 candidate = os.path.dirname(self.game_exe_path)
                 self.game_win64_dir = Path(candidate)
@@ -363,6 +363,7 @@ class GameDetector:
             now_monotonic: Monotonic clock value for process scan backoff and language interval.
             now_epoch: Epoch wall-clock value for timer_tracker.update() and outbound start_time.
             force: When True, bypasses idle backoff for process scanning.
+
         """
         current_monotonic = self.monotonic_provider() if now_monotonic is None else now_monotonic
         proc = self.find_game_process(now_monotonic=current_monotonic, force=force)
@@ -434,13 +435,12 @@ class GameDetector:
             raw_enemies = data.get("enemies", [])
             tower_floor = data.get("tower_floor")
             raw_checkpoint = str(data.get("checkpoint", "") or "")
+        elif not self.has_received_telemetry:
+            is_starting = True
+            raw_zone = "Starting"
         else:
-            if not self.has_received_telemetry:
-                is_starting = True
-                raw_zone = "Starting"
-            else:
-                is_starting = False
-                raw_zone = self.last_raw_zone
+            is_starting = False
+            raw_zone = self.last_raw_zone
 
         raw_lower = raw_zone.lower()
         is_menu = is_main_menu(raw_zone)
@@ -486,7 +486,7 @@ class GameDetector:
             if bridge_trial:
                 normalized_trial: tuple[int, int] | str
                 if isinstance(bridge_trial, (list, tuple)):
-                    trial_seq = cast(tuple[Any, Any] | list[Any], bridge_trial)
+                    trial_seq = cast("tuple[Any, Any] | list[Any]", bridge_trial)
                     if len(trial_seq) == 2 and not any(isinstance(x, bool) for x in trial_seq):
                         try:
                             normalized_trial = (
@@ -564,10 +564,10 @@ class GameDetector:
 
 
 __all__ = [
-    "ProcessLike",
-    "SaveReaderProtocol",
+    "TARGET_PROCESS_NAMES",
+    "GameDetector",
     "GameProcessInfo",
     "GameState",
-    "GameDetector",
-    "TARGET_PROCESS_NAMES",
+    "ProcessLike",
+    "SaveReaderProtocol",
 ]

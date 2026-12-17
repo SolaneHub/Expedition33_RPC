@@ -245,8 +245,8 @@ class AppUpdater:
                 with self._lock:
                     if self._is_cancelled_locked(start_generation, cancel_event):
                         return None
-                raw_bytes = cast(bytes, response.read())
-                data = cast(object, json.loads(raw_bytes.decode("utf-8")))
+                raw_bytes = cast("bytes", response.read())
+                data = cast("object", json.loads(raw_bytes.decode("utf-8")))
 
             with self._lock:
                 if self._is_cancelled_locked(start_generation, cancel_event):
@@ -263,7 +263,7 @@ class AppUpdater:
                 )
                 return None
 
-            raw_dict = cast(dict[str, Any], data)
+            raw_dict = cast("dict[str, Any]", data)
             raw_tag = raw_dict.get("tag_name")
             if not isinstance(raw_tag, str) or not raw_tag.strip():
                 msg = "Release missing valid tag_name"
@@ -481,13 +481,13 @@ class AppUpdater:
 
 
 __all__ = [
-    "GITHUB_REPO",
-    "DEFAULT_RELEASE_URL",
     "API_LATEST_RELEASE_URL",
+    "DEFAULT_RELEASE_URL",
+    "GITHUB_REPO",
     "USER_AGENT",
-    "UpdateState",
-    "UpdateInfo",
     "AppUpdater",
+    "UpdateInfo",
+    "UpdateState",
     "parse_version",
     "validate_release_url",
 ]

@@ -104,7 +104,7 @@ def get_main_menu_displays() -> frozenset[str]:
     return frozenset(
         table["mainmenu"].lower().strip()
         for table in game_data.ZONE_NAME_OVERRIDES_BY_LANG.values()
-        if "mainmenu" in table and isinstance(table["mainmenu"], str)
+        if "mainmenu" in table
     )
 
 
@@ -221,10 +221,10 @@ def resolve_tower_trial(
     structured: list[str] = []
     single_name = ""
 
-    if isinstance(enemy_name, (list, tuple)):
+    if isinstance(enemy_name, list):
         structured = [str(x) for x in enemy_name if x]
         single_name = ", ".join(structured)
-    elif isinstance(enemy_name, str):
+    else:
         single_name = enemy_name
         if enemies:
             structured = [str(x) for x in enemies if x]
@@ -277,7 +277,7 @@ def resolve_tower_trial(
                     all_groups_matched = False
                     break
             if all_groups_matched:
-                final_enemy = boss_name if boss_name else normalized_single
+                final_enemy = boss_name or normalized_single
                 return stage_info, final_enemy
 
     return None, normalized_single
@@ -428,7 +428,7 @@ def format_checkpoint_tag(
             ):
                 by_lang = rule.get("by_lang")
                 if isinstance(by_lang, dict):
-                    by_lang_dict = cast(dict[str, object], by_lang)
+                    by_lang_dict = cast("dict[str, object]", by_lang)
                     if canon_lang in by_lang_dict:
                         return str(by_lang_dict[canon_lang])
                     if "en-US" in by_lang_dict:

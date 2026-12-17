@@ -61,8 +61,8 @@ class GameLanguageReader:
 
                 lang = "en"
                 with open(ini_file, encoding="utf-8", errors="ignore") as f:
-                    for line in f:
-                        line = line.strip()
+                    for raw_line in f:
+                        line = raw_line.strip()
                         if line.startswith("Language="):
                             val = line.split("=", 1)[1].strip().strip('"').strip("'").lower()
                             if val:

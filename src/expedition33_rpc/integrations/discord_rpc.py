@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from typing import Any, BinaryIO, Final, Protocol, cast
+from typing import Any, BinaryIO, Final, Protocol, cast, override
 
 import expedition33_rpc.core.platform as platform
 from expedition33_rpc.core.presence import PresencePayload, truncate_presence_field
@@ -39,6 +39,7 @@ type PresenceFingerprint = tuple[str | None, str | None, int | None, str, str, i
 class _IdleSentinel:
     """Explicit sentinel marking a cleared/idle Discord presence state."""
 
+    @override
     def __repr__(self) -> str:
         return "IDLE_PRESENCE_STATE"
 
@@ -87,7 +88,7 @@ class DiscordFrameCodec:
             raise ValueError(
                 f"Expected JSON object payload in Discord IPC frame, got {type(decoded).__name__}"
             )
-        return op, cast(dict[str, Any], decoded)
+        return op, cast("dict[str, Any]", decoded)
 
     @classmethod
     def decode_header(cls, header_bytes: bytes | bytearray) -> tuple[int, int]:
@@ -373,7 +374,7 @@ class DiscordIPCClient:
             try:
                 self._send(OP_FRAME, payload)
                 _op, resp = self._recv()
-                if isinstance(resp, dict) and resp.get("evt") == "ERROR":
+                if resp.get("evt") == "ERROR":
                     logger.error("Discord IPC SET_ACTIVITY error: %s", resp.get("data", resp))
                     self.close()
                     return False
@@ -396,7 +397,7 @@ class DiscordIPCClient:
             try:
                 self._send(OP_FRAME, payload)
                 _op, resp = self._recv()
-                if isinstance(resp, dict) and resp.get("evt") == "ERROR":
+                if resp.get("evt") == "ERROR":
                     logger.error("Discord IPC clear_activity error: %s", resp.get("data", resp))
                     self.close()
                     return False
@@ -478,14 +479,10 @@ class DiscordRPCManager:
             return self._client
 
     @client.setter
-    def client(self, client: DiscordIPCClient | None) -> None:
+    def client(self, client: DiscordIPCClient) -> None:
         with self._state_lock:
-            if client is not None:
-                self._is_injected_client = True
-                self._client = client
-            else:
-                self._is_injected_client = False
-                self._client = self._create_default_client()
+            self._is_injected_client = True
+            self._client = client
 
     @property
     def is_connected(self) -> bool:
@@ -522,7 +519,7 @@ class DiscordRPCManager:
                     with contextlib.suppress(Exception):
                         client.close()
                 res = client.connect()
-                connected = bool(getattr(client, "is_connected", True) if res is None else res)
+                connected = bool(res)
                 if not connected and not is_injected:
                     with contextlib.suppress(Exception):
                         client.close()
@@ -582,7 +579,6 @@ class DiscordRPCManager:
         force: bool = False,
     ) -> bool:
         """Transmits the latest presence data to Discord."""
-
         if self.is_stopping is not None and self.is_stopping():
             return False
 
@@ -613,9 +609,8 @@ class DiscordRPCManager:
                                 self.last_update_state = IDLE_PRESENCE_STATE
                                 self._last_target_pid = target_pid
                                 return True
-                            else:
-                                self._client.is_connected = False
-                                return False
+                            self._client.is_connected = False
+                            return False
                     except Exception:
                         if client.transport is None:
                             with contextlib.suppress(Exception):
@@ -672,9 +667,8 @@ class DiscordRPCManager:
                         self._last_target_pid = target_pid
                         logger.info("Status updated: %s - %s", details_text, state_text)
                         return True
-                    else:
-                        self._client.is_connected = False
-                        return False
+                    self._client.is_connected = False
+                    return False
             except Exception as e:
                 logger.error("RPC update error: %s", e)
                 if client.transport is None:
@@ -693,10 +687,10 @@ __all__ = [
     "OP_HANDSHAKE",
     "OP_PING",
     "OP_PONG",
-    "PresenceFingerprint",
-    "PresenceState",
     "DiscordFrameCodec",
-    "IPCTransport",
     "DiscordIPCClient",
     "DiscordRPCManager",
+    "IPCTransport",
+    "PresenceFingerprint",
+    "PresenceState",
 ]

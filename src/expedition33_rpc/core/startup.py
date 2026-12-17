@@ -52,8 +52,7 @@ def set_startup_enabled(enable: bool) -> bool:
     if enable:
         cmd = get_current_executable_command()
         return winreg_set_value(hkey, RUN_KEY, APP_NAME, cmd, winreg_module=winreg)
-    else:
-        return winreg_delete_value(hkey, RUN_KEY, APP_NAME, winreg_module=winreg)
+    return winreg_delete_value(hkey, RUN_KEY, APP_NAME, winreg_module=winreg)
 
 
 def sync_startup_path() -> None:
@@ -80,8 +79,8 @@ def toggle_startup() -> bool:
 
 
 __all__ = [
-    "RUN_KEY",
     "APP_NAME",
+    "RUN_KEY",
     "get_current_executable_command",
     "is_startup_enabled",
     "set_startup_enabled",

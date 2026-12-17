@@ -110,7 +110,7 @@ class SteamCompatResolver:
             with open(path_obj, encoding="utf-8", errors="ignore") as f:
                 for line in f:
                     stripped = line.strip()
-                    if stripped.startswith("//") or stripped.startswith("#"):
+                    if stripped.startswith(("//", "#")):
                         continue
                     for m in re.finditer(r'"path"\s*"([^"]+)"', stripped, re.IGNORECASE):
                         val = m.group(1).strip()
@@ -131,8 +131,7 @@ class SteamCompatResolver:
 
         for root in roots:
             vdf_path = root / "steamapps" / "libraryfolders.vdf"
-            for lib in self.parse_libraryfolders_vdf(vdf_path):
-                libraries.append(lib)
+            libraries.extend(self.parse_libraryfolders_vdf(vdf_path))
 
         return self._dedupe_paths(libraries)
 

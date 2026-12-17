@@ -302,8 +302,7 @@ class AppOrchestrator:
                             self._bridge_state_seq += 1
                         logger.info("Automatically deployed Combat Bridge to: %s", game_dir)
                         return True
-                    else:
-                        logger.error("Combat Bridge auto-install failed: %s", msg)
+                    logger.error("Combat Bridge auto-install failed: %s", msg)
             except Exception as e:
                 logger.error("Bridge auto-install check failed: %s", e)
             return False

@@ -247,8 +247,10 @@ def uninstall_bridge(win64_dir: Path | str | None = None) -> tuple[bool, str]:
         if os.path.exists(mod_dir):
             return (
                 False,
-                f"Failed to remove '{mod_dir}': target still exists on disk. "
-                "Please close the game if it is running.",
+                (
+                    f"Failed to remove '{mod_dir}': target still exists on disk. "
+                    "Please close the game if it is running."
+                ),
             )
 
         mods_txt = os.path.join(target_dir, "ue4ss", "Mods", "mods.txt")
@@ -268,8 +270,10 @@ def uninstall_bridge(win64_dir: Path | str | None = None) -> tuple[bool, str]:
         if not other_mods_exist and os.path.exists(dwmapi):
             return (
                 False,
-                f"Failed to remove '{dwmapi}': target still exists on disk. "
-                "Please close the game if it is running.",
+                (
+                    f"Failed to remove '{dwmapi}': target still exists on disk. "
+                    "Please close the game if it is running."
+                ),
             )
 
         _update_mods_txt_for_uninstall(mods_txt)
@@ -280,7 +284,7 @@ def uninstall_bridge(win64_dir: Path | str | None = None) -> tuple[bool, str]:
 
 __all__ = [
     "find_game_win64_directory",
-    "is_bridge_installed",
     "install_bridge",
+    "is_bridge_installed",
     "uninstall_bridge",
 ]

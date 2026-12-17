@@ -50,6 +50,7 @@ class ZoneTimerTracker:
             current_tower_trial: Active tower trial identifier, if any.
             now_epoch: Epoch wall-clock time for outbound Discord timestamps.
             now_monotonic: Monotonic time for computing elapsed durations (NTP-immune).
+
         """
         if now_epoch is None:
             now_epoch = time.time()
@@ -70,34 +71,31 @@ class ZoneTimerTracker:
                 self.combat_start_time = None
                 self._combat_start_monotonic = None
                 self.in_combat_prev = False
-        else:
-            # Same zone
-            if not self.in_combat_prev and in_combat:
-                # Entered combat: start combat timer from 0
-                self.combat_start_time = now_epoch
-                self._combat_start_monotonic = now_monotonic
-                self.in_combat_prev = True
-                self.last_tower_trial = current_tower_trial
-            elif self.in_combat_prev and in_combat:
-                # Still in combat. Check if tower trial chained directly without an exploration break
-                if is_tower and current_tower_trial != self.last_tower_trial:
-                    if self._combat_start_monotonic is not None:
-                        self.zone_paused_duration += max(
-                            0.0, now_monotonic - self._combat_start_monotonic
-                        )
-                    self.combat_start_time = now_epoch
-                    self._combat_start_monotonic = now_monotonic
-                    self.last_tower_trial = current_tower_trial
-            elif self.in_combat_prev and not in_combat:
-                # Exited combat: freeze/pause zone timer during combat and resume exploration timer
+        # Same zone
+        elif not self.in_combat_prev and in_combat:
+            # Entered combat: start combat timer from 0
+            self.combat_start_time = now_epoch
+            self._combat_start_monotonic = now_monotonic
+            self.in_combat_prev = True
+            self.last_tower_trial = current_tower_trial
+        elif self.in_combat_prev and in_combat:
+            # Still in combat. Check if tower trial chained directly without an exploration break
+            if is_tower and current_tower_trial != self.last_tower_trial:
                 if self._combat_start_monotonic is not None:
                     self.zone_paused_duration += max(
                         0.0, now_monotonic - self._combat_start_monotonic
                     )
-                self.combat_start_time = None
-                self._combat_start_monotonic = None
-                self.in_combat_prev = False
-                self.last_tower_trial = None
+                self.combat_start_time = now_epoch
+                self._combat_start_monotonic = now_monotonic
+                self.last_tower_trial = current_tower_trial
+        elif self.in_combat_prev and not in_combat:
+            # Exited combat: freeze/pause zone timer during combat and resume exploration timer
+            if self._combat_start_monotonic is not None:
+                self.zone_paused_duration += max(0.0, now_monotonic - self._combat_start_monotonic)
+            self.combat_start_time = None
+            self._combat_start_monotonic = None
+            self.in_combat_prev = False
+            self.last_tower_trial = None
 
         if in_combat:
             return self.combat_start_time or now_epoch
