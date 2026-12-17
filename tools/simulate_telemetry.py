@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Standalone CLI developer tool to simulate game telemetry for Expedition 33 Discord RPC.
+r"""Standalone CLI developer tool to simulate game telemetry for Expedition 33 Discord RPC.
 
-Writes mock status JSON directly to %TEMP%\\expedition33_status.json to test
+Writes mock status JSON directly to %TEMP%\expedition33_status.json to test
 Discord Rich Presence and System Tray UI without launching the game.
 """
 

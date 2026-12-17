@@ -196,6 +196,7 @@ def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
         env=env,
         capture_output=True,
         text=True,
+        check=False,
     )
     step_elapsed = time.monotonic() - step_start
 

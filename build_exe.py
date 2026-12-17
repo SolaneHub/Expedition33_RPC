@@ -69,19 +69,18 @@ def build() -> None:
         os.path.join(root_dir, "src/expedition33_rpc/__main__.py"),
     ]
     print("Command:", " ".join(cmd))
-    res = subprocess.run(cmd, stdin=subprocess.DEVNULL)
+    res = subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False)
     if res.returncode == 0 and os.path.exists(expected_exe) and os.path.getsize(expected_exe) > 0:
         print("\n=============================================")
         print(" BUILD SUCCESSFUL! ")
         print(f" Binary location: {expected_exe}")
         print("=============================================")
+    elif res.returncode != 0:
+        print(f"Build failed with exit code: {res.returncode}")
+        sys.exit(res.returncode)
     else:
-        if res.returncode != 0:
-            print(f"Build failed with exit code: {res.returncode}")
-            sys.exit(res.returncode)
-        else:
-            print(f"Build failed: output binary '{expected_exe}' was not produced or is empty.")
-            sys.exit(1)
+        print(f"Build failed: output binary '{expected_exe}' was not produced or is empty.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

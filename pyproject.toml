@@ -61,21 +61,39 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-    "B",   # flake8-bugbear
-    "UP",  # pyupgrade
-    "SIM", # flake8-simplify
-    "ARG", # flake8-unused-arguments
-]
+select = ["ALL"]
 ignore = [
-    "E501", # Line length (handled by formatter)
-    "B008", # Do not perform function call in argument defaults
-    "SIM115", # Open file without context handler (persistent instance-level handles/pipes)
+    # Formatter / mutually-exclusive rule conflicts
+    "E501",    # Line length (handled by formatter)
+    "COM812",  # Trailing comma (conflicts with ruff formatter)
+    "ISC001",  # Implicit string concatenation (conflicts with ruff formatter)
+    "D203",    # 1 blank line required before class docstring (conflicts with D211)
+    "D213",    # Multi-line docstring summary should start at the second line (conflicts with D212)
+    # Incompatible with frozen dependencies / zero-#noqa policy / persistent handles
+    "CPY001",  # Missing copyright notice at top of file
+    "SIM115",  # Open file without context handler (persistent instance-level handles/pipes)
+    "S310",    # urllib.request.urlopen on validated HTTPS URLs
+    "S314",    # xml.etree (frozen dependencies forbid adding defusedxml)
+    "S603",    # subprocess.run with list arguments
+    "S607",    # Partial executable path (uv, git, etc.)
+    "TRY004",  # Wire codec contract raises ValueError on invalid JSON root type
+    # Legacy codebase style/complexity/docstring/pathlib baselines
+    "D100", "D101", "D102", "D103", "D105", "D107", "D400", "D401", "D415",
+    "BLE001", "S110", "S112", "S108",
+    "TRY003", "TRY300", "TRY301", "TRY400", "EM101", "EM102",
+    "FBT001", "FBT002", "FBT003",
+    "ANN401", "ANN204",
+    "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004", "PLW0603",
+    "PTH100", "PTH101", "PTH103", "PTH105", "PTH107", "PTH108", "PTH110", "PTH112",
+    "PTH113", "PTH118", "PTH119", "PTH120", "PTH123", "PTH202", "PTH208",
+    "TC001", "TC002", "TC003", "PLC0415", "PERF401", "INP001", "EXE001", "PLR0402",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "SLF001", "S105", "S311", "T201", "N802", "N818", "ANN001", "ANN201", "ANN202", "ERA001", "A002", "PT006", "PT011", "PT012", "PT018", "RUF001", "RUF005", "RUF043", "PLW0108", "B008"]
+"tools/**" = ["T201"]
+".github/scripts/**" = ["T201"]
+"build_exe.py" = ["T201"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["expedition33_rpc"]
@@ -94,19 +112,14 @@ pythonVersion = "3.12"
 pythonPlatform = "Windows"
 venvPath = "."
 venv = ".venv"
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 reportMissingImports = true
 reportMissingTypeStubs = false
-reportUnknownMemberType = false
-reportUnknownArgumentType = true
-reportUnknownVariableType = true
-
-executionEnvironments = [
-  { root = "src" },
-  { root = "tests", reportUnknownArgumentType = false, reportUnknownVariableType = false },
-  { root = "tools", reportUnknownArgumentType = false, reportUnknownVariableType = false },
-  { root = ".github/scripts", reportUnknownArgumentType = false, reportUnknownVariableType = false },
-]
+reportImplicitOverride = true
+reportUnnecessaryTypeIgnoreComment = true
+reportUninitializedInstanceVariable = true
+reportCallInDefaultInitializer = true
+reportPropertyTypeMismatch = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
