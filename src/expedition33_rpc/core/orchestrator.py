@@ -90,32 +90,6 @@ class UpdaterProtocol(Protocol):
     def get_status_text(self) -> str: ...
 
 
-@dataclass(frozen=True, slots=True)
-class OrchestratorConfig:
-    """Lightweight runtime configuration bundle for AppOrchestrator."""
-
-    auto_install_bridge: bool = False
-    sync_startup: bool = False
-    polling_interval: float = 2.0
-    idle_polling_interval: float | None = None
-    on_state_change: Callable[[GameState, bool], None] | None = None
-    on_update_available: Callable[[UpdateInfo], None] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class OrchestratorDeps:
-    """Lightweight dependency bundle for AppOrchestrator."""
-
-    detector: GameDetector | None = None
-    rpc_manager: DiscordRPCManager | None = None
-    updater: UpdaterProtocol | None = None
-    settings_service: SettingsService | None = None
-    bridge_installer: BridgeInstallerProtocol | None = None
-    startup_service: StartupProtocol | None = None
-    monotonic_provider: Callable[[], float] | None = None
-    epoch_provider: Callable[[], float] | None = None
-
-
 class AppOrchestrator:
     """Headless controller coordinating telemetry detection, Discord RPC, auto-updates, and settings."""
 
@@ -142,26 +116,7 @@ class AppOrchestrator:
         idle_polling_interval: float | None = None,
         monotonic_provider: Callable[[], float] | None = None,
         epoch_provider: Callable[[], float] | None = None,
-        *,
-        config: OrchestratorConfig | None = None,
-        deps: OrchestratorDeps | None = None,
     ):
-        if config is not None:
-            auto_install_bridge = config.auto_install_bridge
-            sync_startup = config.sync_startup
-            polling_interval = config.polling_interval
-            idle_polling_interval = config.idle_polling_interval
-            on_state_change = config.on_state_change
-            on_update_available = config.on_update_available
-        if deps is not None:
-            detector = deps.detector
-            rpc_manager = deps.rpc_manager
-            updater = deps.updater
-            settings_service = deps.settings_service
-            bridge_installer = deps.bridge_installer
-            startup_service = deps.startup_service
-            monotonic_provider = deps.monotonic_provider
-            epoch_provider = deps.epoch_provider
         self.settings_service = (
             settings_service if settings_service is not None else SettingsService()
         )
@@ -448,15 +403,6 @@ class AppOrchestrator:
             self.step_update()
             if self._stop_event.wait(timeout=self.current_polling_interval):
                 break
-
-    @classmethod
-    def from_config(
-        cls,
-        config: OrchestratorConfig | None = None,
-        deps: OrchestratorDeps | None = None,
-    ) -> AppOrchestrator:
-        """Constructs an AppOrchestrator from OrchestratorConfig and OrchestratorDeps bundles."""
-        return cls(config=config, deps=deps)
 
     def start(self) -> None:
         """Starts the background worker thread and checks for updates."""

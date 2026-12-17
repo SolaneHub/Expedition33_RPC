@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -40,7 +41,7 @@ class PresencePayload:
     large_text: str | None = None
 
 
-def get_presentation_strings(lang: str) -> dict[str, str]:
+def get_presentation_strings(lang: str) -> Mapping[str, str]:
     """Retrieves presentation formatting strings for the specified language with fallback."""
     canon = normalize_language_code(lang)
     return game_data.LOCALIZED_PRESENTATION.get(canon, game_data.LOCALIZED_PRESENTATION["en-US"])

@@ -15,9 +15,9 @@ if TYPE_CHECKING:
         RawGameData,
     )
 from expedition33_rpc.detection.game_data import (
-    ENDLESS_TOWER_TRIALS,
     TARGET_PROCESS_NAMES,
     TowerTrial,
+    get_endless_tower_boss_index,
 )
 from expedition33_rpc.detection.language_reader import GameLanguageReader
 from expedition33_rpc.detection.normalization import (
@@ -194,22 +194,6 @@ class GameState:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class DetectorConfig:
-    """Lightweight configuration and dependency bundle for GameDetector."""
-
-    timer_tracker: ZoneTimerTracker | None = None
-    bridge_provider: BridgeProviderProtocol | None = None
-    process_scanner: Callable[[], Iterable[ProcessLike]] | None = None
-    target_process_names: Iterable[str] | str | None = None
-    game_user_settings_path: Path | str | None = None
-    idle_poll_interval: float = 5.0
-    monotonic_provider: Callable[[], float] | None = None
-    epoch_provider: Callable[[], float] | None = None
-    save_reader: SaveReaderProtocol | None = None
-    steam_resolver: SteamCompatResolver | None = None
-
-
 class GameDetector:
     """Orchestrates game process detection, telemetry providers, and zone timing."""
 
@@ -225,20 +209,7 @@ class GameDetector:
         epoch_provider: Callable[[], float] | None = None,
         save_reader: SaveReaderProtocol | None = None,
         steam_resolver: SteamCompatResolver | None = None,
-        *,
-        config: DetectorConfig | None = None,
     ):
-        if config is not None:
-            timer_tracker = config.timer_tracker
-            bridge_provider = config.bridge_provider
-            process_scanner = config.process_scanner
-            target_process_names = config.target_process_names
-            game_user_settings_path = config.game_user_settings_path
-            idle_poll_interval = config.idle_poll_interval
-            monotonic_provider = config.monotonic_provider
-            epoch_provider = config.epoch_provider
-            save_reader = config.save_reader
-            steam_resolver = config.steam_resolver
         self.cached_pid: int | None = None
         self._cached_create_time: float | None = None
         self.game_exe_path: str | None = None
@@ -280,11 +251,6 @@ class GameDetector:
             monotonic_provider=self.monotonic_provider,
             game_user_settings_path=game_user_settings_path,
         )
-
-    @classmethod
-    def from_config(cls, config: DetectorConfig) -> GameDetector:
-        """Constructs a GameDetector from a DetectorConfig bundle."""
-        return cls(config=config)
 
     @property
     def exe_path(self) -> str | None:
@@ -534,13 +500,9 @@ class GameDetector:
                 else:
                     normalized_trial = str(bridge_trial)
                 self.current_tower_trial = normalized_trial
-                for stage_info, canonical_boss, _ in ENDLESS_TOWER_TRIALS:
-                    st_tuple = (
-                        tuple(stage_info) if isinstance(stage_info, (list, tuple)) else stage_info
-                    )
-                    if st_tuple == normalized_trial and canonical_boss:
-                        effective_enemy = canonical_boss
-                        break
+                canonical_boss = get_endless_tower_boss_index().get(normalized_trial)
+                if canonical_boss:
+                    effective_enemy = canonical_boss
                 if effective_enemy == raw_enemy and (raw_enemy or raw_enemies):
                     _, clean_enemy = resolve_tower_trial(raw_enemy, enemies=raw_enemies)
                     if clean_enemy:

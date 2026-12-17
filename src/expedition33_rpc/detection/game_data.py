@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
-import sys
-import types
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, cast
 
 from expedition33_rpc.core.resources import get_resource_path
+
+logger = logging.getLogger(__name__)
 
 type TowerTrial = tuple[int, int] | str
 type TrialDefinition = tuple[TowerTrial, str | None, list[list[str]]]
@@ -27,13 +28,13 @@ def _load_game_data() -> dict[str, Any]:
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except Exception as exc:
+        logger.error("Failed to load game_data.json from %s: %s", path, exc)
         return {}
 
 
-@functools.lru_cache(maxsize=1)
 def get_game_data() -> dict[str, Any]:
-    """Returns the global game data catalog, loaded on demand with caching."""
+    """Loads and returns the raw game data catalog on demand without retaining a duplicate cache."""
     return _load_game_data()
 
 
@@ -85,9 +86,7 @@ DEFAULT_TARGET_PROCESS_NAMES: tuple[str, ...] = (
 )
 
 
-def get_target_process_names() -> tuple[str, ...]:
-    """Returns the list of target game process names from game_data.json or defaults."""
-    data = get_game_data()
+def _parse_target_process_names(data: dict[str, Any]) -> tuple[str, ...]:
     custom = data.get("target_process_names")
     if isinstance(custom, list) and custom:
         custom_list = cast(list[object], custom)
@@ -97,9 +96,7 @@ def get_target_process_names() -> tuple[str, ...]:
     return DEFAULT_TARGET_PROCESS_NAMES
 
 
-def get_main_menu_tokens() -> frozenset[str]:
-    """Returns the set of main menu tokens from game_data.json or defaults."""
-    data = get_game_data()
+def _parse_main_menu_tokens(data: dict[str, Any]) -> frozenset[str]:
     custom = data.get("main_menu_tokens")
     if isinstance(custom, list) and custom:
         custom_list = cast(list[object], custom)
@@ -107,6 +104,16 @@ def get_main_menu_tokens() -> frozenset[str]:
         if tokens:
             return tokens
     return frozenset(DEFAULT_MAIN_MENU_TOKENS)
+
+
+def get_target_process_names() -> tuple[str, ...]:
+    """Returns the tuple of target game process names from game_data.json or defaults."""
+    return _get_snapshot().target_process_names
+
+
+def get_main_menu_tokens() -> frozenset[str]:
+    """Returns the set of main menu tokens from game_data.json or defaults."""
+    return _get_snapshot().main_menu_tokens
 
 
 ALL_SUPPORTED_LANGUAGES: tuple[str, ...] = (
@@ -152,18 +159,25 @@ def _freeze_nested_str_map(
 
 @dataclass(frozen=True, slots=True)
 class _GameDataSnapshot:
+    target_process_names: tuple[str, ...]
+    main_menu_tokens: frozenset[str]
     zone_name_overrides_by_lang: Mapping[str, Mapping[str, str]]
     checkpoint_names_by_lang: Mapping[str, Mapping[str, str]]
     tower_stages_by_lang: Mapping[str, Mapping[str, str]]
     localized_presentation: Mapping[str, Mapping[str, str]]
     contextual_checkpoints: tuple[Mapping[str, Any], ...]
     endless_tower_trials: tuple[TrialDefinition, ...]
+    endless_tower_boss_index: Mapping[TowerTrial, str]
 
 
 @functools.cache
 def _get_snapshot() -> _GameDataSnapshot:
-    data = get_game_data()
+    data = _load_game_data()
+    trials = tuple(_build_endless_tower_trials(data.get("endless_tower_trials", [])))
+    boss_index = MappingProxyType({stage: boss for stage, boss, _ in trials if boss})
     return _GameDataSnapshot(
+        target_process_names=_parse_target_process_names(data),
+        main_menu_tokens=_parse_main_menu_tokens(data),
         zone_name_overrides_by_lang=_freeze_nested_str_map(
             data.get("zone_name_overrides_by_lang", {})
         ),
@@ -173,21 +187,14 @@ def _get_snapshot() -> _GameDataSnapshot:
         contextual_checkpoints=tuple(
             MappingProxyType(dict(item)) for item in data.get("contextual_checkpoints", [])
         ),
-        endless_tower_trials=tuple(
-            _build_endless_tower_trials(data.get("endless_tower_trials", []))
-        ),
+        endless_tower_trials=trials,
+        endless_tower_boss_index=boss_index,
     )
 
 
-_orig_game_data_cache_clear = get_game_data.cache_clear
-
-
-def _clear_game_data_caches() -> None:
-    _orig_game_data_cache_clear()
+def clear_game_data_cache() -> None:
+    """Clears the cached immutable game data snapshot."""
     _get_snapshot.cache_clear()
-
-
-get_game_data.cache_clear = _clear_game_data_caches
 
 
 def get_zone_name_overrides_by_lang() -> Mapping[str, Mapping[str, str]]:
@@ -220,6 +227,11 @@ def get_endless_tower_trials() -> tuple[TrialDefinition, ...]:
     return _get_snapshot().endless_tower_trials
 
 
+def get_endless_tower_boss_index() -> Mapping[TowerTrial, str]:
+    """Returns precomputed O(1) mapping from tower trial key to canonical boss name."""
+    return _get_snapshot().endless_tower_boss_index
+
+
 LAZY_ATTRIBUTES = frozenset(
     {
         "TARGET_PROCESS_NAMES",
@@ -234,56 +246,40 @@ LAZY_ATTRIBUTES = frozenset(
 )
 
 
-class _GameDataModule(types.ModuleType):
-    """Module proxy exposing lazy, typed properties for heavy JSON catalogs."""
+def __getattr__(name: str) -> Any:
+    match name:
+        case "TARGET_PROCESS_NAMES":
+            return get_target_process_names()
+        case "MAIN_MENU_TOKENS":
+            return get_main_menu_tokens()
+        case "ZONE_NAME_OVERRIDES_BY_LANG":
+            return get_zone_name_overrides_by_lang()
+        case "CHECKPOINT_NAMES_BY_LANG":
+            return get_checkpoint_names_by_lang()
+        case "TOWER_STAGES_BY_LANG":
+            return get_tower_stages_by_lang()
+        case "LOCALIZED_PRESENTATION":
+            return get_localized_presentation()
+        case "CONTEXTUAL_CHECKPOINTS":
+            return get_contextual_checkpoints()
+        case "ENDLESS_TOWER_TRIALS":
+            return get_endless_tower_trials()
+        case _:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-    @property
-    def TARGET_PROCESS_NAMES(self) -> tuple[str, ...]:
-        return get_target_process_names()
 
-    @property
-    def MAIN_MENU_TOKENS(self) -> frozenset[str]:
-        return get_main_menu_tokens()
-
-    @property
-    def ZONE_NAME_OVERRIDES_BY_LANG(self) -> Mapping[str, Mapping[str, str]]:
-        return get_zone_name_overrides_by_lang()
-
-    @property
-    def CHECKPOINT_NAMES_BY_LANG(self) -> Mapping[str, Mapping[str, str]]:
-        return get_checkpoint_names_by_lang()
-
-    @property
-    def TOWER_STAGES_BY_LANG(self) -> Mapping[str, Mapping[str, str]]:
-        return get_tower_stages_by_lang()
-
-    @property
-    def LOCALIZED_PRESENTATION(self) -> Mapping[str, Mapping[str, str]]:
-        return get_localized_presentation()
-
-    @property
-    def CONTEXTUAL_CHECKPOINTS(self) -> tuple[Mapping[str, Any], ...]:
-        return get_contextual_checkpoints()
-
-    @property
-    def ENDLESS_TOWER_TRIALS(self) -> tuple[TrialDefinition, ...]:
-        return get_endless_tower_trials()
-
-    def __dir__(self) -> list[str]:
-        return sorted(set(super().__dir__()) | set(__all__))
+def __dir__() -> list[str]:
+    return sorted(set(globals().keys()) | set(__all__))
 
 
 TARGET_PROCESS_NAMES: tuple[str, ...]
 MAIN_MENU_TOKENS: frozenset[str]
-ZONE_NAME_OVERRIDES_BY_LANG: dict[str, dict[str, str]]
-CHECKPOINT_NAMES_BY_LANG: dict[str, dict[str, str]]
-TOWER_STAGES_BY_LANG: dict[str, dict[str, str]]
-LOCALIZED_PRESENTATION: dict[str, dict[str, str]]
-CONTEXTUAL_CHECKPOINTS: list[dict[str, Any]]
-ENDLESS_TOWER_TRIALS: list[TrialDefinition]
-
-_current_mod = sys.modules[__name__]
-_current_mod.__class__ = _GameDataModule
+ZONE_NAME_OVERRIDES_BY_LANG: Mapping[str, Mapping[str, str]]
+CHECKPOINT_NAMES_BY_LANG: Mapping[str, Mapping[str, str]]
+TOWER_STAGES_BY_LANG: Mapping[str, Mapping[str, str]]
+LOCALIZED_PRESENTATION: Mapping[str, Mapping[str, str]]
+CONTEXTUAL_CHECKPOINTS: tuple[Mapping[str, Any], ...]
+ENDLESS_TOWER_TRIALS: tuple[TrialDefinition, ...]
 
 
 __all__ = [
@@ -301,6 +297,8 @@ __all__ = [
     "TowerTrial",
     "TrialDefinition",
     "ZONE_NAME_OVERRIDES_BY_LANG",
+    "clear_game_data_cache",
+    "get_endless_tower_boss_index",
     "get_game_data",
     "get_main_menu_tokens",
     "get_target_process_names",

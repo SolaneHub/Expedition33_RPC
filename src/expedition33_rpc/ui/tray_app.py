@@ -145,27 +145,26 @@ class ExpeditionTrayApp:
             return "Combat Bridge  [Installed]"
         return "Combat Bridge  [Install Now]"
 
-    def action_toggle_bridge(self, *_args: object) -> None:
+    def _spawn_named_worker(self, name: str, target: Callable[[], None]) -> bool:
         with self._tray_workers_lock:
-            # Purge terminated workers
             self._tray_workers = [t for t in self._tray_workers if t.is_alive()]
-            # Prevent double-click if already active
-            if any(t.name == "TrayToggleBridgeWorker" and t.is_alive() for t in self._tray_workers):
-                return
-
-            def _async_toggle() -> None:
-                try:
-                    self.orchestrator.toggle_bridge()
-                except Exception as e:
-                    logger.error("[TrayApp] Bridge toggle failed: %s", e)
-                finally:
-                    self._safe_update_menu()
-
-            thread = threading.Thread(
-                target=_async_toggle, name="TrayToggleBridgeWorker", daemon=True
-            )
+            if any(t.name == name and t.is_alive() for t in self._tray_workers):
+                return False
+            thread = threading.Thread(target=target, name=name, daemon=True)
             self._tray_workers.append(thread)
             thread.start()
+            return True
+
+    def action_toggle_bridge(self, *_args: object) -> None:
+        def _async_toggle() -> None:
+            try:
+                self.orchestrator.toggle_bridge()
+            except Exception as e:
+                logger.error("[TrayApp] Bridge toggle failed: %s", e)
+            finally:
+                self._safe_update_menu()
+
+        self._spawn_named_worker("TrayToggleBridgeWorker", _async_toggle)
 
     def action_select_game_folder(self, *_args: object) -> None:
         with self._tray_workers_lock:
@@ -177,30 +176,20 @@ class ExpeditionTrayApp:
 
         folder = self.prompt_folder_selection()
         if folder:
-            with self._tray_workers_lock:
-                self._tray_workers = [t for t in self._tray_workers if t.is_alive()]
-                if any(
-                    t.name == "TrayInstallBridgeWorker" and t.is_alive() for t in self._tray_workers
-                ):
-                    return
 
-                def _async_install() -> None:
-                    success, msg = self.orchestrator.install_bridge_to(folder)
-                    if self.icon is not None:
-                        with contextlib.suppress(Exception):
-                            self.icon.notify(
-                                "Combat Bridge installed successfully!"
-                                if success
-                                else f"Installation failed: {msg}",
-                                "Expedition 33 RPC",
-                            )
-                    self._safe_update_menu()
+            def _async_install() -> None:
+                success, msg = self.orchestrator.install_bridge_to(folder)
+                if self.icon is not None:
+                    with contextlib.suppress(Exception):
+                        self.icon.notify(
+                            "Combat Bridge installed successfully!"
+                            if success
+                            else f"Installation failed: {msg}",
+                            "Expedition 33 RPC",
+                        )
+                self._safe_update_menu()
 
-                thread = threading.Thread(
-                    target=_async_install, name="TrayInstallBridgeWorker", daemon=True
-                )
-                self._tray_workers.append(thread)
-                thread.start()
+            self._spawn_named_worker("TrayInstallBridgeWorker", _async_install)
 
     def prompt_folder_selection(self) -> str | None:
         if self._folder_picker is not None:

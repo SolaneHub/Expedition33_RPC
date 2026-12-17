@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from typing import Any, BinaryIO, Protocol, cast
+from typing import Any, BinaryIO, Final, Protocol, cast
 
 import expedition33_rpc.core.platform as platform
 from expedition33_rpc.core.presence import PresencePayload, truncate_presence_field
@@ -33,6 +33,19 @@ OP_PING = 3
 OP_PONG = 4
 VALID_OPCODES: frozenset[int] = frozenset({OP_HANDSHAKE, OP_FRAME, OP_CLOSE, OP_PING, OP_PONG})
 
+type PresenceFingerprint = tuple[str | None, str | None, int | None, str, str, int]
+
+
+class _IdleSentinel:
+    """Explicit sentinel marking a cleared/idle Discord presence state."""
+
+    def __repr__(self) -> str:
+        return "IDLE_PRESENCE_STATE"
+
+
+IDLE_PRESENCE_STATE: Final[_IdleSentinel] = _IdleSentinel()
+type PresenceState = PresenceFingerprint | _IdleSentinel | None
+
 
 class DiscordFrameCodec:
     """Centralized wire codec for Discord IPC binary frame serialization."""
@@ -45,6 +58,10 @@ class DiscordFrameCodec:
     def encode(cls, op: int, payload: dict[str, Any]) -> bytes:
         """Packs opcode and JSON payload into Discord wire frame bytes."""
         data = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        if len(data) > cls.MAX_FRAME_LENGTH:
+            raise ValueError(
+                f"Discord IPC frame length {len(data)} exceeds maximum allowed {cls.MAX_FRAME_LENGTH}"
+            )
         header = struct.pack(cls.HEADER_FORMAT, op, len(data))
         return header + data
 
@@ -412,20 +429,28 @@ class DiscordRPCManager:
         self.jitter_provider: Callable[[float, float], float] = (
             jitter_provider if jitter_provider is not None else random.uniform
         )
+        self.is_stopping: Callable[[], bool] | None = is_stopping
         self._is_injected_client: bool = client is not None
         self._client: DiscordIPCClient = (
-            client
-            if client is not None
-            else DiscordIPCClient(self.client_id, monotonic_provider=self.monotonic_provider)
+            client if client is not None else self._create_default_client()
         )
         self._io_lock = threading.RLock()
         self._state_lock = threading.Lock()
-        self.last_update_state: str | None = None
+        self.last_update_state: PresenceState = None
         self.last_retry_time: float = 0.0
         self._retry_failures: int = 0
         self.base_retry_interval: float = 5.0
-        self.is_stopping: Callable[[], bool] | None = is_stopping
         self._last_target_pid: int | None = None
+
+    def _check_stopping(self) -> bool:
+        return self.is_stopping is not None and self.is_stopping()
+
+    def _create_default_client(self) -> DiscordIPCClient:
+        return DiscordIPCClient(
+            self.client_id,
+            monotonic_provider=self.monotonic_provider,
+            is_stopping=self._check_stopping,
+        )
 
     @property
     def is_injected_client(self) -> bool:
@@ -460,9 +485,7 @@ class DiscordRPCManager:
                 self._client = client
             else:
                 self._is_injected_client = False
-                self._client = DiscordIPCClient(
-                    self.client_id, monotonic_provider=self.monotonic_provider
-                )
+                self._client = self._create_default_client()
 
     @property
     def is_connected(self) -> bool:
@@ -498,13 +521,6 @@ class DiscordRPCManager:
                 if not is_injected and not client.is_connected:
                     with contextlib.suppress(Exception):
                         client.close()
-                    new_client = DiscordIPCClient(
-                        self.client_id, monotonic_provider=self.monotonic_provider
-                    )
-                    with self._state_lock:
-                        if not self._is_injected_client:
-                            self._client = new_client
-                            client = new_client
                 res = client.connect()
                 connected = bool(getattr(client, "is_connected", True) if res is None else res)
                 if not connected and not is_injected:
@@ -518,10 +534,6 @@ class DiscordRPCManager:
                     else:
                         self._retry_failures += 1
                         self.last_retry_time = now
-                        if not self._is_injected_client:
-                            self._client = DiscordIPCClient(
-                                self.client_id, monotonic_provider=self.monotonic_provider
-                            )
                 return connected
             except Exception:
                 if not is_injected:
@@ -530,10 +542,6 @@ class DiscordRPCManager:
                 with self._state_lock:
                     self._retry_failures += 1
                     self.last_retry_time = now
-                    if not self._is_injected_client:
-                        self._client = DiscordIPCClient(
-                            self.client_id, monotonic_provider=self.monotonic_provider
-                        )
                 return False
 
     def disconnect(self) -> None:
@@ -543,7 +551,6 @@ class DiscordRPCManager:
                 self.last_retry_time = 0.0
                 self.last_update_state = None
                 client = self._client
-                is_injected = self._is_injected_client
                 target_pid = self._last_target_pid or os.getpid()
 
             try:
@@ -555,10 +562,6 @@ class DiscordRPCManager:
 
             with self._state_lock:
                 self.last_update_state = None
-                if not is_injected and not self._is_injected_client:
-                    self._client = DiscordIPCClient(
-                        self.client_id, monotonic_provider=self.monotonic_provider
-                    )
 
     def reconnect(self) -> None:
         with self._io_lock:
@@ -591,19 +594,15 @@ class DiscordRPCManager:
                 with self._state_lock:
                     self.last_update_state = None
 
-            if not self.is_connected:
-                if self.is_stopping is not None and self.is_stopping():
-                    return False
-                if not self.connect():
-                    return False
-
-            target_pid = pid if (pid and pid > 0) else os.getpid()
-
             if payload is None:
                 with self._state_lock:
-                    already_idle = self.last_update_state == "idle"
+                    if not self._client.is_connected:
+                        self.last_update_state = IDLE_PRESENCE_STATE
+                        return True
+                    already_idle = self.last_update_state is IDLE_PRESENCE_STATE
                     client = self._client
                 if not already_idle:
+                    target_pid = pid if (pid and pid > 0) else os.getpid()
                     try:
                         success = client.clear_activity(pid=target_pid)
                         if not success and client.transport is None:
@@ -611,7 +610,7 @@ class DiscordRPCManager:
                                 client.close()
                         with self._state_lock:
                             if success:
-                                self.last_update_state = "idle"
+                                self.last_update_state = IDLE_PRESENCE_STATE
                                 self._last_target_pid = target_pid
                                 return True
                             else:
@@ -626,16 +625,28 @@ class DiscordRPCManager:
                         return False
                 return True
 
+            if not self.is_connected:
+                if self.is_stopping is not None and self.is_stopping():
+                    return False
+                if not self.connect():
+                    return False
+
+            target_pid = pid if (pid and pid > 0) else os.getpid()
+
             details_text = truncate_presence_field(payload.details) if payload.details else None
             state_text = truncate_presence_field(payload.state) if payload.state else None
             start_timestamp = payload.start_timestamp
             large_image = payload.large_image or "logo"
             large_text = payload.large_text or "Clair Obscur: Expedition 33"
 
-            # State fingerprint to avoid redundant IPC writes
-            fingerprint = (
-                f"{details_text}|{state_text}|{start_timestamp}|{large_image}|"
-                f"{large_text}|{target_pid}"
+            # Structured state fingerprint to avoid redundant IPC writes and delimiter collisions
+            fingerprint: PresenceFingerprint = (
+                details_text,
+                state_text,
+                start_timestamp,
+                large_image,
+                large_text,
+                target_pid,
             )
             with self._state_lock:
                 if fingerprint == self.last_update_state:
@@ -676,11 +687,14 @@ class DiscordRPCManager:
 
 __all__ = [
     "EMBEDDED_CLIENT_ID",
+    "IDLE_PRESENCE_STATE",
     "OP_CLOSE",
     "OP_FRAME",
     "OP_HANDSHAKE",
     "OP_PING",
     "OP_PONG",
+    "PresenceFingerprint",
+    "PresenceState",
     "DiscordFrameCodec",
     "IPCTransport",
     "DiscordIPCClient",
