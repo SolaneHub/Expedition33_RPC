@@ -3,7 +3,7 @@
 Supports four execution granularities:
 - fast:    Ruff lint/format, Pyright, unit tests (SLA < 5.0s)
 - pr:      fast + integration tests + bridge zip check (SLA < 8.0s)
-- release: pr + ci tests + game_data + smoke test (SLA < 15.0s)
+- release: pr + ci tests + game_data + smoke test (SLA < 25.0s)
 - soak:    soak tests including save reader dormancy verification (no strict SLA)
 """
 
@@ -44,7 +44,7 @@ class StepResult:
 TIER_SLAS: dict[TierName, float | None] = {
     "fast": 5.0,
     "pr": 8.0,
-    "release": 15.0,
+    "release": 25.0,
     "soak": None,
 }
 

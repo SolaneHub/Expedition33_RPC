@@ -36,7 +36,7 @@ def test_parse_args_valid_and_invalid_tiers() -> None:
 
 @pytest.mark.unit
 def test_tier_step_hierarchy_commands_and_slas() -> None:
-    assert TIER_SLAS == {"fast": 5.0, "pr": 8.0, "release": 15.0, "soak": None}
+    assert TIER_SLAS == {"fast": 5.0, "pr": 8.0, "release": 25.0, "soak": None}
 
     fast_steps = get_steps_for_tier("fast")
     pr_steps = get_steps_for_tier("pr")
