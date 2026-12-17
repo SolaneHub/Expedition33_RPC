@@ -694,6 +694,15 @@ def test_adversarial_max_frame_length_anti_oom_dos_before_read_allocation() -> N
     assert ok_op == OP_FRAME
     assert len(ok_payload["k"]) == DiscordFrameCodec.MAX_FRAME_LENGTH - 8
 
+    # 1b. Exact boundary succeeds in DiscordFrameCodec.encode(); boundary + 1 raises ValueError
+    encoded_max = DiscordFrameCodec.encode(
+        OP_FRAME, {"k": "a" * (DiscordFrameCodec.MAX_FRAME_LENGTH - 8)}
+    )
+    assert len(encoded_max) == DiscordFrameCodec.HEADER_SIZE + DiscordFrameCodec.MAX_FRAME_LENGTH
+
+    with pytest.raises(ValueError, match="exceeds maximum allowed"):
+        DiscordFrameCodec.encode(OP_FRAME, {"k": "a" * (DiscordFrameCodec.MAX_FRAME_LENGTH - 7)})
+
     # 2. Boundary + 1 and uint32 max rejected in DiscordFrameCodec.decode()
     for oversized in (DiscordFrameCodec.MAX_FRAME_LENGTH + 1, 2_000_000, 0xFFFFFFFF):
         with pytest.raises(ValueError, match="exceeds maximum allowed"):
@@ -806,3 +815,27 @@ def test_adversarial_concurrent_connect_update_disconnect_serialized_no_deadlock
     assert frames[0][0] == OP_FRAME
     assert frames[0][1]["cmd"] == "SET_ACTIVITY"
     assert "timestamps" not in frames[0][1]["args"]["activity"]
+
+
+@pytest.mark.unit
+def test_adversarial_structured_fingerprint_immune_to_pipe_delimiter_collision() -> None:
+    """Verifies structured tuple fingerprint distinguishes payloads that would collide under '|'-joined strings."""
+    mock_pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
+    client = DiscordIPCClient(client_id="fp_collision_test", transport=mock_pipe)
+    manager = DiscordRPCManager(client=client)
+    assert manager.connect() is True
+    mock_pipe.drain_all_frames()
+
+    payload_a = PresencePayload(details="A|B", state="C", start_timestamp=1700000000)
+    payload_b = PresencePayload(details="A", state="B|C", start_timestamp=1700000000)
+
+    assert manager.update_presence(payload_a, pid=1234) is True
+    frames_a = mock_pipe.drain_all_frames()
+    assert len(frames_a) == 1
+
+    # Under '|'-concatenation both would produce "A|B|C|...", falsely suppressing payload_b
+    assert manager.update_presence(payload_b, pid=1234) is True
+    frames_b = mock_pipe.drain_all_frames()
+    assert len(frames_b) == 1
+    assert frames_b[0][1]["args"]["activity"]["details"] == "A"
+    assert frames_b[0][1]["args"]["activity"]["state"] == "B|C"

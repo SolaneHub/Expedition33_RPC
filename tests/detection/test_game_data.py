@@ -17,7 +17,6 @@ from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.detection.game_data import (
-    get_game_data,
     get_zone_name_overrides_by_lang,
 )
 from expedition33_rpc.detection.normalization import format_checkpoint_tag
@@ -479,24 +478,29 @@ def test_target_process_names_and_main_menu_tokens_ssot(monkeypatch: pytest.Monk
         "target_process_names": ["CustomGame.exe", "  ANOTHER_GAME.EXE  "],
         "main_menu_tokens": ["token_one", "TOKEN_TWO"],
     }
-    monkeypatch.setattr(game_data, "get_game_data", lambda: custom_data)
+    monkeypatch.setattr(game_data, "_load_game_data", lambda: custom_data)
+    game_data.clear_game_data_cache()
     assert game_data.get_target_process_names() == ("customgame.exe", "another_game.exe")
     assert game_data.get_main_menu_tokens() == frozenset({"token_one", "token_two"})
 
     # 3. Fallback when keys are missing or empty
     empty_data: dict[str, list[str]] = {}
-    monkeypatch.setattr(game_data, "get_game_data", lambda: empty_data)
+    monkeypatch.setattr(game_data, "_load_game_data", lambda: empty_data)
+    game_data.clear_game_data_cache()
     fallback_procs = game_data.get_target_process_names()
     fallback_tokens = game_data.get_main_menu_tokens()
     assert fallback_procs == game_data.DEFAULT_TARGET_PROCESS_NAMES
     assert fallback_tokens == frozenset(game_data.DEFAULT_MAIN_MENU_TOKENS)
+
+    monkeypatch.undo()
+    game_data.clear_game_data_cache()
 
 
 def test_lazy_loading_does_not_read_disk_until_attribute_access() -> None:
     """Verifies that clearing cache and accessing main menu displays triggers resolution properly."""
     from expedition33_rpc.detection import game_data, normalization
 
-    game_data.get_game_data.cache_clear()
+    game_data.clear_game_data_cache()
     normalization.get_main_menu_displays.cache_clear()
 
     displays = normalization.get_main_menu_displays()
@@ -506,13 +510,15 @@ def test_lazy_loading_does_not_read_disk_until_attribute_access() -> None:
 
 
 def test_game_data_cache_clear_and_immutability() -> None:
-    """get_game_data.cache_clear() invalidates snapshots and keeps mappings immutable."""
+    """clear_game_data_cache() invalidates snapshots and keeps mappings immutable."""
+    from expedition33_rpc.detection.game_data import clear_game_data_cache
+
     overrides_1 = get_zone_name_overrides_by_lang()
     assert isinstance(overrides_1, MappingProxyType)
     with pytest.raises(TypeError):
         cast(Any, overrides_1)["en"] = {}
 
-    get_game_data.cache_clear()
+    clear_game_data_cache()
     overrides_2 = get_zone_name_overrides_by_lang()
     assert overrides_1 is not overrides_2
     assert overrides_1 == overrides_2

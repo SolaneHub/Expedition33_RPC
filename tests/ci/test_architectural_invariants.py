@@ -1075,3 +1075,43 @@ def test_all_tests_have_explicit_tier_marker() -> None:
     assert not missing, (
         "Tests missing explicit tier marker (unit/integration/ci/soak):\n" + "\n".join(missing)
     )
+
+
+@pytest.mark.ci
+def test_no_dunder_class_assignment_in_src() -> None:
+    """Verifies that no module in src/expedition33_rpc assigns to .__class__."""
+    violations: list[str] = []
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            targets: list[ast.expr] = []
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                targets = [node.target]
+
+            for target in targets:
+                for child in ast.walk(target):
+                    if isinstance(child, ast.Attribute) and child.attr == "__class__":
+                        rel = py_file.relative_to(SRC_DIR)
+                        violations.append(f"{rel}:{child.lineno}")
+
+    assert not violations, "Forbidden assignment to .__class__ found:\n" + "\n".join(violations)
+
+
+@pytest.mark.ci
+def test_discord_frame_codec_encode_rejects_oversized_payload() -> None:
+    """Verifies that DiscordFrameCodec.encode rejects payloads exceeding MAX_FRAME_LENGTH like decode."""
+    import struct
+
+    from expedition33_rpc.integrations.discord_rpc import DiscordFrameCodec
+
+    oversized_payload = {"data": "x" * (DiscordFrameCodec.MAX_FRAME_LENGTH + 1)}
+    with pytest.raises(ValueError, match="exceeds maximum allowed"):
+        DiscordFrameCodec.encode(1, oversized_payload)
+
+    oversized_header = struct.pack(
+        DiscordFrameCodec.HEADER_FORMAT, 1, DiscordFrameCodec.MAX_FRAME_LENGTH + 1
+    )
+    with pytest.raises(ValueError, match="exceeds maximum allowed"):
+        DiscordFrameCodec.decode(oversized_header)

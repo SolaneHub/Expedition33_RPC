@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -74,3 +76,37 @@ def test_build_bridge_zip_roundtrip_preserves_binaries(tmp_path: Path) -> None:
             entry: hashlib.sha256(zf.read(entry)).hexdigest() for entry in PRESERVED_ENTRIES
         }
     assert after_hashes == before_hashes
+
+
+@pytest.mark.ci
+def test_bridge_main_lua_syntax_with_lua_runtime() -> None:
+    """Verify bridge/scripts/main.lua syntax using luac -p or lua loadfile when available."""
+    luac_bin = shutil.which("luac")
+    if luac_bin is not None:
+        result = subprocess.run(
+            [luac_bin, "-p", str(DEFAULT_LUA_PATH)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            f"luac -p failed for {DEFAULT_LUA_PATH}:\n{result.stderr or result.stdout}"
+        )
+        return
+
+    lua_bin = shutil.which("lua")
+    if lua_bin is not None:
+        result = subprocess.run(
+            [lua_bin, "-e", "assert(loadfile(arg[1]))", str(DEFAULT_LUA_PATH)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            f"lua loadfile failed for {DEFAULT_LUA_PATH}:\n{result.stderr or result.stdout}"
+        )
+        return
+
+    if os.environ.get("REQUIRE_LUA_RUNTIME") == "1":
+        pytest.fail("REQUIRE_LUA_RUNTIME=1 is set, but neither luac nor lua is available in PATH")
+    pytest.skip("Neither luac nor lua is available in PATH")

@@ -104,21 +104,21 @@ def test_lazy_loading_game_data_zero_io_on_import(monkeypatch: pytest.MonkeyPatc
     """Verifies that importing and accessing normalization does not eagerly load game_data.json until needed."""
     from expedition33_rpc.detection import game_data, normalization
 
-    # Clear cached game_data in lru_cache if any
-    game_data.get_game_data.cache_clear()
+    # Clear cached game_data snapshot if any
+    game_data.clear_game_data_cache()
     normalization.get_main_menu_displays.cache_clear()
     for attr in game_data.LAZY_ATTRIBUTES:
         game_data.__dict__.pop(attr, None)
 
     load_called = False
-    original_load = game_data.get_game_data.__wrapped__
+    original_load = game_data._load_game_data
 
     def tracking_load():
         nonlocal load_called
         load_called = True
         return original_load()
 
-    monkeypatch.setattr(game_data, "get_game_data", tracking_load)
+    monkeypatch.setattr(game_data, "_load_game_data", tracking_load)
 
     # Calling pure helpers that don't need game_data.json
     assert normalization.normalize_language_code("it") == "it"

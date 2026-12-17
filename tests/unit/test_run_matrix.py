@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
+import tools.run_matrix as run_matrix
 from tools.run_matrix import (
     TIER_SLAS,
     MatrixStep,
@@ -17,7 +21,7 @@ from tools.run_matrix import (
 
 
 @pytest.mark.unit
-def test_parse_args_valid_tiers() -> None:
+def test_parse_args_valid_and_invalid_tiers() -> None:
     for tier in ("fast", "pr", "release", "soak"):
         ns = parse_args(["--tier", tier])
         assert ns.tier == tier
@@ -26,25 +30,21 @@ def test_parse_args_valid_tiers() -> None:
     ns_strict = parse_args(["--tier", "fast", "--strict-sla"])
     assert ns_strict.strict_sla is True
 
-
-@pytest.mark.unit
-def test_parse_args_invalid_tier_exits() -> None:
     with pytest.raises(SystemExit):
         parse_args(["--tier", "unknown"])
 
 
 @pytest.mark.unit
-def test_tier_step_hierarchy_and_commands() -> None:
+def test_tier_step_hierarchy_commands_and_slas() -> None:
+    assert TIER_SLAS == {"fast": 5.0, "pr": 8.0, "release": 15.0, "soak": None}
+
     fast_steps = get_steps_for_tier("fast")
     pr_steps = get_steps_for_tier("pr")
     release_steps = get_steps_for_tier("release")
     soak_steps = get_steps_for_tier("soak")
 
-    assert len(fast_steps) == 4
-    assert len(pr_steps) == 5
-    assert len(release_steps) == 7
+    assert (len(fast_steps), len(pr_steps), len(release_steps)) == (4, 5, 7)
 
-    # Verify consolidated pytest invocation per tier
     for tier_steps, expected_expr in [
         (fast_steps, "unit"),
         (pr_steps, "unit or integration"),
@@ -55,7 +55,6 @@ def test_tier_step_hierarchy_and_commands() -> None:
         assert len(pytest_steps) == 1
         assert pytest_steps[0].command[-2:] == ["-m", expected_expr]
 
-    # Verify PYSTRAY_BACKEND=dummy on pytest and smoke-test steps
     for step in release_steps:
         if Path(step.command[0]).stem == "pytest" or "--smoke-test" in step.command:
             assert step.env_overrides == {"PYSTRAY_BACKEND": "dummy"}
@@ -64,88 +63,73 @@ def test_tier_step_hierarchy_and_commands() -> None:
 
 
 @pytest.mark.unit
-def test_tier_slas_defined() -> None:
-    assert TIER_SLAS["fast"] == 5.0
-    assert TIER_SLAS["pr"] == 8.0
-    assert TIER_SLAS["release"] == 15.0
-    assert TIER_SLAS["soak"] is None
-
-
-@pytest.mark.unit
-def test_resolve_tool_command_venv_posix(tmp_path: Path) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    fake_python = bin_dir / "python"
+@pytest.mark.parametrize(
+    ("platform_name", "bin_folder", "py_name", "tool_name", "extra_args"),
+    [
+        ("darwin", "bin", "python", "ruff", ("check",)),
+        ("win32", "Scripts", "python.exe", "pytest", ("-m", "unit")),
+    ],
+)
+def test_resolve_tool_command_venv(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform_name: str,
+    bin_folder: str,
+    py_name: str,
+    tool_name: str,
+    extra_args: tuple[str, ...],
+) -> None:
+    tool_dir = tmp_path / bin_folder
+    tool_dir.mkdir()
+    fake_python = tool_dir / py_name
     fake_python.write_text("", encoding="utf-8")
-    fake_ruff = bin_dir / "ruff"
-    fake_ruff.write_text("", encoding="utf-8")
+    ext = ".exe" if platform_name == "win32" else ""
+    fake_tool = tool_dir / f"{tool_name}{ext}"
+    fake_tool.write_text("", encoding="utf-8")
 
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.sys.platform", "darwin"),
-    ):
-        assert resolve_tool_command("python", "-m", "pytest") == [str(fake_python), "-m", "pytest"]
-        assert resolve_tool_command("ruff", "check") == [str(fake_ruff), "check"]
+    monkeypatch.setattr(sys, "executable", str(fake_python))
+    monkeypatch.setattr(sys, "platform", platform_name)
 
-
-@pytest.mark.unit
-def test_resolve_tool_command_venv_windows(tmp_path: Path) -> None:
-    scripts_dir = tmp_path / "Scripts"
-    scripts_dir.mkdir()
-    fake_python = scripts_dir / "python.exe"
-    fake_python.write_text("", encoding="utf-8")
-    fake_pytest = scripts_dir / "pytest.exe"
-    fake_pytest.write_text("", encoding="utf-8")
-
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.sys.platform", "win32"),
-    ):
-        assert resolve_tool_command("pytest", "-m", "unit") == [str(fake_pytest), "-m", "unit"]
+    assert resolve_tool_command("python", "-m", "pytest") == [str(fake_python), "-m", "pytest"]
+    assert resolve_tool_command(tool_name, *extra_args) == [str(fake_tool), *extra_args]
 
 
 @pytest.mark.unit
-def test_resolve_tool_command_fallbacks(tmp_path: Path) -> None:
+def test_resolve_tool_command_fallbacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_python = tmp_path / "bin" / "python"
     fake_python.parent.mkdir()
     fake_python.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "executable", str(fake_python))
 
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.shutil.which", return_value="/usr/local/bin/pyright"),
-    ):
-        assert resolve_tool_command("pyright") == ["/usr/local/bin/pyright"]
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/local/bin/pyright")
+    assert resolve_tool_command("pyright") == ["/usr/local/bin/pyright"]
 
-    with (
-        patch("tools.run_matrix.sys.executable", str(fake_python)),
-        patch("tools.run_matrix.shutil.which", return_value=None),
-    ):
-        assert resolve_tool_command("pyright", "--strict") == ["uv", "run", "pyright", "--strict"]
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert resolve_tool_command("pyright", "--strict") == ["uv", "run", "pyright", "--strict"]
 
 
 @pytest.mark.unit
-def test_run_tier_strict_sla_enforced() -> None:
+def test_run_tier_strict_sla_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
     step = MatrixStep("Dummy Step", ["python", "--version"])
-    completed = MagicMock(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(run_matrix, "get_steps_for_tier", lambda _tier: [step])
 
-    with (
-        patch("tools.run_matrix.get_steps_for_tier", return_value=[step]),
-        patch("tools.run_matrix.subprocess.run", return_value=completed),
-        patch("tools.run_matrix.time.monotonic", side_effect=[0.0, 1.0, 1.5, 6.0]),
-    ):
-        assert run_tier("fast", strict_sla=True) == 1
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
-    with (
-        patch("tools.run_matrix.get_steps_for_tier", return_value=[step]),
-        patch("tools.run_matrix.subprocess.run", return_value=completed),
-        patch("tools.run_matrix.time.monotonic", side_effect=[0.0, 1.0, 1.5, 2.0]),
-    ):
-        assert run_tier("fast", strict_sla=True) == 0
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    breach_ticks = iter([0.0, 1.0, 1.5, 6.0])
+    monkeypatch.setattr(time, "monotonic", lambda: next(breach_ticks))
+    assert run_tier("fast", strict_sla=True) == 1
+
+    ok_ticks = iter([0.0, 1.0, 1.5, 2.0])
+    monkeypatch.setattr(time, "monotonic", lambda: next(ok_ticks))
+    assert run_tier("fast", strict_sla=True) == 0
 
 
 @pytest.mark.unit
 def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     steps = [
         MatrixStep("Step A", ["python", "-c", "a"]),
@@ -153,23 +137,22 @@ def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
         MatrixStep("Step C", ["python", "-c", "c"]),
     ]
 
-    def fake_run(cmd: list[str], **_kwargs: object) -> MagicMock:
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         if cmd[-1] == "b":
-            return MagicMock(returncode=2, stdout="out-b\n", stderr="err-b\n")
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=2, stdout="out-b\n", stderr="err-b\n"
+            )
         if cmd[-1] == "c":
-            return MagicMock(returncode=3, stdout="out-c\n", stderr="")
-        return MagicMock(returncode=0, stdout="out-a\n", stderr="")
+            return subprocess.CompletedProcess(args=cmd, returncode=3, stdout="out-c\n", stderr="")
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="out-a\n", stderr="")
 
-    with (
-        patch("tools.run_matrix.get_steps_for_tier", return_value=steps),
-        patch("tools.run_matrix.subprocess.run", side_effect=fake_run),
-    ):
-        rc = run_tier("fast", strict_sla=False)
+    monkeypatch.setattr(run_matrix, "get_steps_for_tier", lambda _tier: steps)
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
+    rc = run_tier("fast", strict_sla=False)
     assert rc == 2
     captured = capsys.readouterr()
-    pos_a = captured.out.index("Step A")
-    pos_b = captured.out.index("Step B")
-    pos_c = captured.out.index("Step C")
-    assert pos_a < pos_b < pos_c
+    assert (
+        captured.out.index("Step A") < captured.out.index("Step B") < captured.out.index("Step C")
+    )
     assert "err-b" in captured.err

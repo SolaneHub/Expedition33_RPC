@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import ctypes
 import json
@@ -13,12 +14,12 @@ import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
-from unittest.mock import patch
+from typing import Any, cast
 
 import pytest
 from tests.harness import FakeWinreg
 
+import expedition33_rpc.core.platform as core_platform
 from expedition33_rpc.core import startup
 from expedition33_rpc.core.app import main
 from expedition33_rpc.core.platform import (
@@ -53,7 +54,14 @@ def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(tmp_pat
 
     pipe = DiscordPipeSimulator()
     rpc = DiscordRPCManager(client=DiscordIPCClient(client_id="test", transport=pipe))
-    rpc.last_update_state = "prior_fingerprint"
+    rpc.last_update_state = (
+        "Exploring",
+        "Spring Meadows",
+        1700000000,
+        "logo",
+        "Clair Obscur: Expedition 33",
+        1234,
+    )
 
     orchestrator = AppOrchestrator(
         settings_service=service,
@@ -63,10 +71,13 @@ def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(tmp_pat
     )
 
     # 2. Simulate permission/lock errors during atomic rename for both direct save and orchestrator toggle
-    with patch(
-        "pathlib.Path.replace",
-        side_effect=[PermissionError("File locked"), OSError("Lock failure")],
-    ):
+    replace_errors = iter([PermissionError("File locked"), OSError("Lock failure")])
+
+    def _failing_replace(_self: Path, _target: Path) -> Path:
+        raise next(replace_errors)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "replace", _failing_replace)
         success = service.set_anti_spoiler_enabled(True)
         assert success is False
 
@@ -94,29 +105,28 @@ def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(tmp_pat
 
 
 @pytest.mark.unit
-def test_get_current_executable_command() -> None:
+def test_get_current_executable_command(monkeypatch: pytest.MonkeyPatch) -> None:
     # 1. Non-frozen mode
-    with patch.object(sys, "frozen", False, create=True):
-        cmd = startup.get_current_executable_command()
-        assert isinstance(cmd, str)
-        assert cmd.startswith('"')
-        assert "-m expedition33_rpc" in cmd
-        assert cmd.endswith("-m expedition33_rpc")
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    cmd = startup.get_current_executable_command()
+    assert isinstance(cmd, str)
+    assert cmd.startswith('"')
+    assert "-m expedition33_rpc" in cmd
+    assert cmd.endswith("-m expedition33_rpc")
 
     # 2. Frozen mode (compiled binary)
     fake_exe = r"C:\Games\Expedition33_RPC\Expedition33_RPC.exe"
-    with (
-        patch.object(sys, "frozen", True, create=True),
-        patch.object(sys, "executable", fake_exe),
-    ):
-        frozen_cmd = startup.get_current_executable_command()
-        assert frozen_cmd == f'"{fake_exe}"'
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", fake_exe)
+    frozen_cmd = startup.get_current_executable_command()
+    assert frozen_cmd == f'"{fake_exe}"'
 
 
 @contextlib.contextmanager
 def _startup_winreg(reg: Any) -> Iterator[Any]:
     """Single OS-boundary patch for Windows registry access in startup tests."""
-    with patch.object(startup, "winreg", reg):
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(startup, "winreg", reg)
         yield reg
 
 
@@ -297,16 +307,14 @@ def test_get_resource_path_bundled_assets() -> None:
 
 
 @pytest.mark.unit
-def test_get_resource_path_frozen_meipass(tmp_path: Path) -> None:
+def test_get_resource_path_frozen_meipass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     test_file = tmp_path / "custom_asset.dat"
     test_file.write_text("dummy", encoding="utf-8")
 
-    with (
-        patch.object(sys, "frozen", True, create=True),
-        patch.object(sys, "_MEIPASS", str(tmp_path), create=True),
-    ):
-        res = get_resource_path("custom_asset.dat")
-        assert os.path.normpath(res) == os.path.normpath(str(test_file))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    res = get_resource_path("custom_asset.dat")
+    assert os.path.normpath(res) == os.path.normpath(str(test_file))
 
 
 @pytest.mark.unit
@@ -532,7 +540,9 @@ def test_win32_kernel32_typing_and_last_error_flag() -> None:
 
 
 @pytest.mark.unit
-def test_read_file_shared_text_nonexistent_raises_immediately_without_open(tmp_path: Path) -> None:
+def test_read_file_shared_text_nonexistent_raises_immediately_without_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Verifies that read_file_shared_text() raises FileNotFoundError immediately on Win32 without calling open()."""
     from expedition33_rpc.core.platform import read_file_shared_text
 
@@ -540,23 +550,41 @@ def test_read_file_shared_text_nonexistent_raises_immediately_without_open(tmp_p
         pytest.skip("Win32 CreateFileW specific behavior")
 
     nonexistent = tmp_path / "does_not_exist_file.json"
+    open_called = False
 
-    with patch("builtins.open") as mock_open:
-        with pytest.raises(FileNotFoundError):
-            read_file_shared_text(str(nonexistent))
-        # open() must NOT have been called on Windows when Win32 CreateFileW reports missing file
-        mock_open.assert_not_called()
+    def _spy_open(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal open_called
+        open_called = True
+        raise AssertionError("builtins.open must not be called")
+
+    monkeypatch.setattr(builtins, "open", _spy_open)
+    with pytest.raises(FileNotFoundError):
+        read_file_shared_text(str(nonexistent))
+    assert open_called is False
+
+
+class _FakeKernel32:
+    def __init__(self, ret_val: int = 1, avail_bytes: int = 0) -> None:
+        self.ret_val = ret_val
+        self.avail_bytes = avail_bytes
+
+    def PeekNamedPipe(
+        self, _h: Any, _buf: Any, _sz: Any, _read: Any, avail_ref: Any, _left: Any
+    ) -> int:
+        if avail_ref is not None:
+            ctypes.cast(avail_ref, ctypes.POINTER(ctypes.c_ulong))[0] = self.avail_bytes
+        return self.ret_val
 
 
 @pytest.mark.unit
-def test_peek_named_pipe_ready_cross_platform_and_handles() -> None:
+def test_peek_named_pipe_ready_cross_platform_and_handles(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verifies peek_named_pipe_ready behaviour across platforms, mocks, and invalid handles."""
     from expedition33_rpc.core.platform import peek_named_pipe_ready
 
     # 1. Non-Windows fallback returns True immediately
-    with patch("sys.platform", "linux"):
-        assert peek_named_pipe_ready(123) is True
-        assert peek_named_pipe_ready(None) is True
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert peek_named_pipe_ready(123) is True
+    assert peek_named_pipe_ready(None) is True
 
     # 2. On Windows, invalid/None/mock objects without valid handles return True immediately
     class MockStream:
@@ -567,64 +595,38 @@ def test_peek_named_pipe_ready_cross_platform_and_handles() -> None:
     assert peek_named_pipe_ready(MockStream()) is True
     assert peek_named_pipe_ready(-1) is True
 
-    # 3-5. Win32 PeekNamedPipe outcomes via a single configurable FakeKernel32 patch scope
-    class FakeKernel32:
-        def __init__(self, ret_val: int = 1, avail_bytes: int = 0) -> None:
-            self.ret_val = ret_val
-            self.avail_bytes = avail_bytes
+    # 3-5. Win32 PeekNamedPipe outcomes via _FakeKernel32
+    fake_kernel32 = _FakeKernel32(ret_val=0)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(core_platform, "_kernel32", fake_kernel32)
 
-        def PeekNamedPipe(
-            self, _h: Any, _buf: Any, _sz: Any, _read: Any, avail_ref: Any, _left: Any
-        ) -> int:
-            if avail_ref is not None:
-                ctypes.cast(avail_ref, ctypes.POINTER(ctypes.c_ulong))[0] = self.avail_bytes
-            return self.ret_val
+    with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
+        peek_named_pipe_ready(999)
 
-    fake_kernel32 = FakeKernel32(ret_val=0)
-    with (
-        patch("sys.platform", "win32"),
-        patch("expedition33_rpc.core.platform._kernel32", fake_kernel32),
-    ):
-        # 3. Handle closing or broken pipe triggers ConnectionError
-        with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
-            peek_named_pipe_ready(999)
+    fake_kernel32.ret_val = 1
+    fake_kernel32.avail_bytes = 42
+    assert peek_named_pipe_ready(999, timeout=0.1) is True
 
-        # 4. Handle with bytes available returns True immediately
-        fake_kernel32.ret_val = 1
-        fake_kernel32.avail_bytes = 42
-        assert peek_named_pipe_ready(999, timeout=0.1) is True
+    fake_kernel32.avail_bytes = 0
+    clock = [100.0]
 
-        # 5. Handle with 0 bytes available returns False on timeout (deterministic monotonic clock)
-        fake_kernel32.avail_bytes = 0
-        clock = [100.0]
+    def _fake_mono() -> float:
+        val = clock[0]
+        clock[0] += 0.01
+        return val
 
-        def _fake_mono() -> float:
-            val = clock[0]
-            clock[0] += 0.01
-            return val
-
-        assert peek_named_pipe_ready(999, timeout=0.03, monotonic_provider=_fake_mono) is False
-        assert clock[0] >= 100.03
+    assert peek_named_pipe_ready(999, timeout=0.03, monotonic_provider=_fake_mono) is False
+    assert clock[0] >= 100.03
 
 
 @pytest.mark.unit
-def test_peek_named_pipe_ready_adaptive_backoff_and_deadline() -> None:
+def test_peek_named_pipe_ready_adaptive_backoff_and_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Verifies adaptive bounded backoff, immediate ready return, deadline clamping, and broken pipe."""
     from expedition33_rpc.core.platform import peek_named_pipe_ready
 
-    class FakeKernel32:
-        def __init__(self, ret_val: int = 1, avail_bytes: int = 0) -> None:
-            self.ret_val = ret_val
-            self.avail_bytes = avail_bytes
-
-        def PeekNamedPipe(
-            self, _h: Any, _buf: Any, _sz: Any, _read: Any, avail_ref: Any, _left: Any
-        ) -> int:
-            if avail_ref is not None:
-                ctypes.cast(avail_ref, ctypes.POINTER(ctypes.c_ulong))[0] = self.avail_bytes
-            return self.ret_val
-
-    fake_kernel32 = FakeKernel32(ret_val=1, avail_bytes=16)
+    fake_kernel32 = _FakeKernel32(ret_val=1, avail_bytes=16)
     now = [100.0]
     sleeps: list[float] = []
 
@@ -635,27 +637,26 @@ def test_peek_named_pipe_ready_adaptive_backoff_and_deadline() -> None:
         sleeps.append(duration)
         now[0] += duration
 
-    with (
-        patch("sys.platform", "win32"),
-        patch("expedition33_rpc.core.platform._kernel32", fake_kernel32),
-        patch("expedition33_rpc.core.platform.time.sleep", side_effect=_fake_sleep),
-    ):
-        # 1. Immediate return when avail > 0 (zero sleeps)
-        assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono) is True
-        assert sleeps == []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(core_platform, "_kernel32", fake_kernel32)
+    monkeypatch.setattr(core_platform.time, "sleep", _fake_sleep)
 
-        # 2. Adaptive backoff capped at 0.015s and clamped to deadline without overshoot
-        fake_kernel32.avail_bytes = 0
-        now[0] = 100.0
-        assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono) is False
-        assert sleeps == pytest.approx([0.001, 0.002, 0.004, 0.008, 0.015, 0.015, 0.005])
-        assert max(sleeps) <= 0.015
-        assert now[0] == pytest.approx(100.05)
+    # 1. Immediate return when avail > 0 (zero sleeps)
+    assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono) is True
+    assert sleeps == []
 
-        # 3. ConnectionError when PeekNamedPipe returns 0
-        fake_kernel32.ret_val = 0
-        with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
-            peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono)
+    # 2. Adaptive backoff capped at 0.015s and clamped to deadline without overshoot
+    fake_kernel32.avail_bytes = 0
+    now[0] = 100.0
+    assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono) is False
+    assert sleeps == pytest.approx([0.001, 0.002, 0.004, 0.008, 0.015, 0.015, 0.005])
+    assert max(sleeps) <= 0.015
+    assert now[0] == pytest.approx(100.05)
+
+    # 3. ConnectionError when PeekNamedPipe returns 0
+    fake_kernel32.ret_val = 0
+    with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
+        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=_fake_mono)
 
 
 # ---------------------------------------------------------------------------
@@ -680,12 +681,14 @@ def test_main_smoke_test_invocation() -> None:
 
 
 @pytest.mark.unit
-def test_smoke_test_runs_without_tkinter() -> None:
+def test_smoke_test_runs_without_tkinter(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verifies that run_smoke_test succeeds even if tkinter is uninstalled/unavailable."""
-    with patch.dict(sys.modules, {"tkinter": None, "_tkinter": None}):
-        with pytest.raises(SystemExit) as exc_info:
-            run_smoke_test()
-        assert exc_info.value.code == 0
+    modules_dict = cast(dict[str, Any], sys.modules)
+    monkeypatch.setitem(modules_dict, "tkinter", None)
+    monkeypatch.setitem(modules_dict, "_tkinter", None)
+    with pytest.raises(SystemExit) as exc_info:
+        run_smoke_test()
+    assert exc_info.value.code == 0
 
 
 @pytest.mark.unit

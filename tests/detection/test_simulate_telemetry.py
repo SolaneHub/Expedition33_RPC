@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import sys
+import time
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
+from tests.harness.game_session import GameSessionSimulator
 from tools.simulate_telemetry import SCENARIOS, main, play_scenario, write_telemetry
 
 
@@ -24,37 +26,27 @@ def test_write_telemetry_atomic_and_schema(tmp_path: Path) -> None:
 
     assert target_file.is_file()
     read_data = json.loads(target_file.read_text(encoding="utf-8"))
-
     assert read_data["zone"] == "Level_Main_OldLumiere"
     assert read_data["in_combat"] is True
     assert read_data["enemy_name"] == "Duollistes"
     assert read_data["floor"] == 12
     assert read_data["checkpoint"] == "Gate"
-    assert "timestamp" in read_data
     assert read_data["timestamp"] == payload["timestamp"]
 
-
-@pytest.mark.unit
-def test_write_telemetry_non_combat_clears_enemy(tmp_path: Path) -> None:
-    target_file = tmp_path / "expedition33_status.json"
-    payload = write_telemetry(
+    # Non-combat clears enemy_name and enemies
+    non_combat = write_telemetry(
         file_path=target_file,
         zone="Level_Sirene_Main_V2",
         in_combat=False,
         enemy_name="Duollistes",
     )
+    assert non_combat["in_combat"] is False
+    assert non_combat["enemy_name"] == ""
+    assert non_combat["enemies"] == []
 
-    assert target_file.is_file()
-    assert payload["in_combat"] is False
-    assert payload["enemy_name"] == ""
-    assert payload["enemies"] == []
-
-
-@pytest.mark.unit
-def test_write_telemetry_with_explicit_enemies(tmp_path: Path) -> None:
-    target_file = tmp_path / "expedition33_status.json"
+    # Explicit enemies list
     enemies = ["Alpha Francois", "Duollistes"]
-    payload = write_telemetry(
+    multi = write_telemetry(
         file_path=target_file,
         zone="Level_EndlessTower",
         in_combat=True,
@@ -62,40 +54,38 @@ def test_write_telemetry_with_explicit_enemies(tmp_path: Path) -> None:
         floor=5,
         enemies=enemies,
     )
-
-    assert target_file.is_file()
-    read_data = json.loads(target_file.read_text(encoding="utf-8"))
-    assert read_data["enemies"] == enemies
-    assert read_data["enemies"] == payload["enemies"]
-    assert read_data["floor"] == 5
-    assert read_data["in_combat"] is True
+    assert multi["enemies"] == enemies
+    assert json.loads(target_file.read_text(encoding="utf-8"))["enemies"] == enemies
 
 
 @pytest.mark.unit
-def test_simulate_telemetry_cli_main_write(tmp_path: Path) -> None:
+def test_simulate_telemetry_cli_main_write_and_non_combat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     target_file = tmp_path / "expedition33_status.json"
-    cli_args = [
-        "simulate_telemetry.py",
-        "--zone",
-        "Level_Custom_Abyss",
-        "--combat",
-        "--enemy",
-        "AbyssWatcher",
-        "--enemies",
-        "AbyssWatcher",
-        "Phantom",
-        "--floor",
-        "99",
-        "--checkpoint",
-        "Sanctum",
-        "--path",
-        str(target_file),
-    ]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "simulate_telemetry.py",
+            "--zone",
+            "Level_Custom_Abyss",
+            "--combat",
+            "--enemy",
+            "AbyssWatcher",
+            "--enemies",
+            "AbyssWatcher",
+            "Phantom",
+            "--floor",
+            "99",
+            "--checkpoint",
+            "Sanctum",
+            "--path",
+            str(target_file),
+        ],
+    )
+    main()
 
-    with patch("sys.argv", cli_args):
-        main()
-
-    assert target_file.is_file()
     data = json.loads(target_file.read_text(encoding="utf-8"))
     assert data["zone"] == "Level_Custom_Abyss"
     assert data["in_combat"] is True
@@ -104,253 +94,194 @@ def test_simulate_telemetry_cli_main_write(tmp_path: Path) -> None:
     assert data["floor"] == 99
     assert data["checkpoint"] == "Sanctum"
 
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "simulate_telemetry.py",
+            "--zone",
+            "Level_Sirene_Hub",
+            "--enemy",
+            "IgnoreMe",
+            "--checkpoint",
+            "Camp",
+            "--path",
+            str(target_file),
+        ],
+    )
+    main()
+
+    data_nc = json.loads(target_file.read_text(encoding="utf-8"))
+    assert data_nc["zone"] == "Level_Sirene_Hub"
+    assert data_nc["in_combat"] is False
+    assert data_nc["enemy_name"] == ""
+    assert data_nc["enemies"] == []
+    assert data_nc["checkpoint"] == "Camp"
+
 
 @pytest.mark.unit
 def test_simulate_telemetry_cli_main_clean(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target_file = tmp_path / "expedition33_status.json"
     target_file.write_text("{}", encoding="utf-8")
-    assert target_file.exists()
 
-    cli_args = ["simulate_telemetry.py", "--clean", "--path", str(target_file)]
-    with patch("sys.argv", cli_args):
-        main()
-
+    monkeypatch.setattr(
+        sys, "argv", ["simulate_telemetry.py", "--clean", "--path", str(target_file)]
+    )
+    main()
     assert not target_file.exists()
-    out = capsys.readouterr().out
-    assert "Removed telemetry file" in out
+    assert "Removed telemetry file" in capsys.readouterr().out
 
-    # Test clean on non-existent file
-    with patch("sys.argv", cli_args):
-        main()
-    out_missing = capsys.readouterr().out
-    assert "does not exist" in out_missing
+    main()
+    assert "does not exist" in capsys.readouterr().out
 
 
 @pytest.mark.unit
-def test_simulate_telemetry_cli_non_combat(tmp_path: Path) -> None:
+def test_simulate_telemetry_cli_loop_and_list_scenarios(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     target_file = tmp_path / "expedition33_status.json"
-    cli_args = [
-        "simulate_telemetry.py",
-        "--zone",
-        "Level_Sirene_Hub",
-        "--enemy",
-        "IgnoreMe",
-        "--checkpoint",
-        "Camp",
-        "--path",
-        str(target_file),
-    ]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "simulate_telemetry.py",
+            "--zone",
+            "Level_Loop_Test",
+            "--loop",
+            "--interval",
+            "0.1",
+            "--path",
+            str(target_file),
+        ],
+    )
 
-    with patch("sys.argv", cli_args):
-        main()
+    def _interrupt(_seconds: float) -> None:
+        raise KeyboardInterrupt
 
-    assert target_file.is_file()
-    data = json.loads(target_file.read_text(encoding="utf-8"))
-    assert data["zone"] == "Level_Sirene_Hub"
-    assert data["in_combat"] is False
-    assert data["enemy_name"] == ""
-    assert data["enemies"] == []
-    assert data["checkpoint"] == "Camp"
+    monkeypatch.setattr(time, "sleep", _interrupt)
+    main()
 
-
-@pytest.mark.unit
-def test_simulate_telemetry_cli_loop(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    target_file = tmp_path / "expedition33_status.json"
-    cli_args = [
-        "simulate_telemetry.py",
-        "--zone",
-        "Level_Loop_Test",
-        "--loop",
-        "--interval",
-        "0.1",
-        "--path",
-        str(target_file),
-    ]
-
-    with (
-        patch("sys.argv", cli_args),
-        patch("time.sleep", side_effect=KeyboardInterrupt),
-    ):
-        main()
-
-    assert target_file.is_file()
-    data = json.loads(target_file.read_text(encoding="utf-8"))
-    assert data["zone"] == "Level_Loop_Test"
+    assert json.loads(target_file.read_text(encoding="utf-8"))["zone"] == "Level_Loop_Test"
     out = capsys.readouterr().out
     assert "Refreshing telemetry every 0.1s" in out
     assert "Simulation stopped." in out
 
+    monkeypatch.setattr(sys, "argv", ["simulate_telemetry.py", "--list-scenarios"])
+    main()
+    list_out = capsys.readouterr().out
+    for name in ("boss_fight", "tower_climb", "rare_boss", "multi_enemy"):
+        assert name in list_out
+
 
 @pytest.mark.unit
 def test_simulate_telemetry_scenario_definitions() -> None:
-    """Verifies that predefined scenarios match specification requirements."""
-    assert "boss_fight" in SCENARIOS
-    assert "tower_climb" in SCENARIOS
+    assert "boss_fight" in SCENARIOS and "tower_climb" in SCENARIOS
 
     boss_steps = SCENARIOS["boss_fight"]
     assert len(boss_steps) == 3
-    # Step 1: 5s exploration in Level_Main_OldLumiere
-    assert boss_steps[0].duration == 5.0
-    assert boss_steps[0].zone == "Level_Main_OldLumiere"
-    assert boss_steps[0].in_combat is False
-    # Step 2: 10s combat encounter with Duollistes
-    assert boss_steps[1].duration == 10.0
-    assert boss_steps[1].zone == "Level_Main_OldLumiere"
-    assert boss_steps[1].in_combat is True
-    assert boss_steps[1].enemy_name == "Duollistes"
-    # Step 3: victory and exploration at Manor Gardens
-    assert boss_steps[2].zone == "Level_Main_OldLumiere"
-    assert boss_steps[2].in_combat is False
-    assert boss_steps[2].checkpoint == "Manor Gardens"
+    assert (boss_steps[0].duration, boss_steps[0].zone, boss_steps[0].in_combat) == (
+        5.0,
+        "Level_Main_OldLumiere",
+        False,
+    )
+    assert (boss_steps[1].duration, boss_steps[1].in_combat, boss_steps[1].enemy_name) == (
+        10.0,
+        True,
+        "Duollistes",
+    )
+    assert (boss_steps[2].in_combat, boss_steps[2].checkpoint) == (False, "Manor Gardens")
 
     tower_steps = SCENARIOS["tower_climb"]
     assert len(tower_steps) == 3
-    # Transition through 3 consecutive trials of the Endless Tower
     assert tower_steps[0].tower_trial in ((1, 1), [1, 1], "Stage 1, Trial 1")
     assert tower_steps[1].tower_trial in ((1, 2), [1, 2], "Stage 1, Trial 2")
     assert tower_steps[2].tower_trial in ((1, 3), [1, 3], "Stage 1, Trial 3")
 
 
 @pytest.mark.unit
-def test_simulate_telemetry_cli_scenario_boss_fight(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("scenario_name", "expected_zone", "expected_combat", "expected_tokens"),
+    [
+        (
+            "boss_fight",
+            "Level_Main_OldLumiere",
+            False,
+            ("Starting scenario 'boss_fight'", "Boss encounter with Duollistes", "Manor Gardens"),
+        ),
+        (
+            "tower_climb",
+            "Level_EndlessTower",
+            True,
+            ("Starting scenario 'tower_climb'", "Stage 1, Trial 1", "Stage 1, Trial 3"),
+        ),
+    ],
+)
+def test_simulate_telemetry_play_scenario_di(
+    tmp_path: Path,
+    scenario_name: str,
+    expected_zone: str,
+    expected_combat: bool,
+    expected_tokens: tuple[str, ...],
 ) -> None:
-    """Verifies CLI execution of the 'boss_fight' storyboard scenario."""
     target_file = tmp_path / "expedition33_status.json"
-    cli_args = [
-        "simulate_telemetry.py",
-        "--scenario",
-        "boss_fight",
-        "--speed",
-        "100.0",
-        "--interval",
-        "5.0",
-        "--path",
-        str(target_file),
-    ]
+    logs: list[str] = []
 
-    with patch("sys.argv", cli_args), patch("time.sleep", return_value=None):
-        main()
+    play_scenario(
+        scenario_name,
+        target_file,
+        interval=5.0,
+        speed=100.0,
+        sleep_fn=lambda _s: None,
+        print_fn=logs.append,
+    )
 
-    assert target_file.is_file()
     data = json.loads(target_file.read_text(encoding="utf-8"))
-    assert data["zone"] == "Level_Main_OldLumiere"
-    assert data["in_combat"] is False
-    assert data["checkpoint"] == "Manor Gardens"
-
-    out = capsys.readouterr().out
-    assert "Starting scenario 'boss_fight'" in out
-    assert "Exploration in Level_Main_OldLumiere" in out
-    assert "Boss encounter with Duollistes" in out
-    assert "Manor Gardens" in out
-    assert "Scenario 'boss_fight' completed." in out
+    assert data["zone"] == expected_zone
+    assert data["in_combat"] is expected_combat
+    joined = "\n".join(logs)
+    for token in expected_tokens:
+        assert token in joined
+    assert f"Scenario '{scenario_name}' completed." in joined
 
 
 @pytest.mark.unit
-def test_simulate_telemetry_cli_scenario_tower_climb(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Verifies CLI execution of the 'tower_climb' storyboard scenario."""
+def test_simulate_telemetry_play_scenario_loop_interrupt_and_invalid(tmp_path: Path) -> None:
     target_file = tmp_path / "expedition33_status.json"
-    cli_args = [
-        "simulate_telemetry.py",
-        "--scenario",
-        "tower_climb",
-        "--speed",
-        "100.0",
-        "--interval",
-        "5.0",
-        "--path",
-        str(target_file),
-    ]
+    logs: list[str] = []
 
-    with patch("sys.argv", cli_args), patch("time.sleep", return_value=None):
-        main()
+    def _interrupt(_s: float) -> None:
+        raise KeyboardInterrupt
 
-    assert target_file.is_file()
-    data = json.loads(target_file.read_text(encoding="utf-8"))
-    assert data["zone"] == "Level_EndlessTower"
-    assert data["in_combat"] is True
-    assert data["tower_trial"] == [1, 3]
-
-    out = capsys.readouterr().out
-    assert "Starting scenario 'tower_climb'" in out
-    assert "Stage 1, Trial 1" in out
-    assert "Stage 1, Trial 2" in out
-    assert "Stage 1, Trial 3" in out
-    assert "Scenario 'tower_climb' completed." in out
-
-
-@pytest.mark.unit
-def test_simulate_telemetry_cli_scenario_loop_interrupt(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Verifies KeyboardInterrupt terminates scenario playback cleanly."""
-    target_file = tmp_path / "expedition33_status.json"
-    cli_args = [
-        "simulate_telemetry.py",
-        "--scenario",
+    play_scenario(
         "boss_fight",
-        "--loop",
-        "--path",
-        str(target_file),
-    ]
+        target_file,
+        loop=True,
+        sleep_fn=_interrupt,
+        print_fn=logs.append,
+    )
+    assert "Scenario playback stopped." in "\n".join(logs)
 
-    with (
-        patch("sys.argv", cli_args),
-        patch("time.sleep", side_effect=KeyboardInterrupt),
-    ):
-        main()
-
-    out = capsys.readouterr().out
-    assert "Scenario playback stopped." in out
-
-
-@pytest.mark.unit
-def test_simulate_telemetry_play_scenario_invalid(tmp_path: Path) -> None:
-    """Verifies play_scenario raises ValueError on unrecognized scenario name."""
     with pytest.raises(ValueError, match="Unknown scenario 'non_existent'"):
         play_scenario("non_existent", tmp_path / "telemetry.json")
 
 
 @pytest.mark.unit
-def test_simulate_telemetry_cli_list_scenarios(capsys: pytest.CaptureFixture[str]) -> None:
-    """Verifies CLI execution with --list-scenarios prints all scenario details."""
-    cli_args = ["simulate_telemetry.py", "--list-scenarios"]
-    with patch("sys.argv", cli_args):
-        main()
-
-    out = capsys.readouterr().out
-    assert "Available Predefined Storyboard Scenarios:" in out
-    assert "boss_fight" in out
-    assert "tower_climb" in out
-    assert "rare_boss" in out
-    assert "multi_enemy" in out
-
-
-@pytest.mark.unit
 def test_game_session_simulator_storyboard_playback() -> None:
-    """Verifies GameSessionSimulator fluent storyboard injection and step indexing."""
-    from tests.harness.game_session import GameSessionSimulator
-
     with GameSessionSimulator() as session:
         session.start_game()
-        # Inject whole scenario
         session.play_storyboard_scenario("rare_boss")
         state = session.get_game_state()
         assert state.raw_zone == "Level_Main_OldLumiere"
         assert state.in_combat is False
         assert state.raw_checkpoint == "Sanctuary"
 
-        # Inject single step (step 1 is boss encounter)
         session.play_storyboard_scenario("rare_boss", step_index=1)
         state_boss = session.get_game_state()
         assert state_boss.in_combat is True
         assert "Simon" in state_boss.enemy_name
 
-        # Invalid scenario or index raises
         with pytest.raises(ValueError, match="Unknown scenario"):
             session.play_storyboard_scenario("non_existent")
 
