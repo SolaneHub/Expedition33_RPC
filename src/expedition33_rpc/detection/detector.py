@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 from collections.abc import Callable, Iterable
@@ -15,9 +16,9 @@ if TYPE_CHECKING:
         RawGameData,
     )
 from expedition33_rpc.detection.game_data import (
-    TARGET_PROCESS_NAMES,
     TowerTrial,
     get_endless_tower_boss_index,
+    get_target_process_names,
 )
 from expedition33_rpc.detection.language_reader import GameLanguageReader
 from expedition33_rpc.detection.normalization import (
@@ -233,7 +234,7 @@ class GameDetector:
             else:
                 resolved_names.extend(n.strip().lower() for n in target_process_names if n.strip())
         else:
-            resolved_names.extend(TARGET_PROCESS_NAMES)
+            resolved_names.extend(get_target_process_names())
         self.target_process_names: frozenset[str] = frozenset(resolved_names)
 
         # Components
@@ -265,14 +266,12 @@ class GameDetector:
     def _resolve_and_cache_process_paths(self, proc: ProcessLike) -> None:
         if self.game_win64_dir is not None:
             return
-        try:
+        with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
             exe = proc.exe()
             if exe:
                 self.game_exe_path = os.path.normpath(exe)
                 candidate = os.path.dirname(self.game_exe_path)
                 self.game_win64_dir = Path(candidate)
-        except Exception:
-            pass
 
     def find_game_process(
         self, now_monotonic: float | None = None, force: bool = False
@@ -281,7 +280,7 @@ class GameDetector:
         # 1. Fast path: validate cached PID
         if self.cached_pid is not None:
             if self.process_scanner is not None:
-                try:
+                with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
                     for p in self.process_scanner():
                         if (
                             p.pid == self.cached_pid
@@ -290,16 +289,12 @@ class GameDetector:
                         ):
                             self._resolve_and_cache_process_paths(p)
                             return p
-                except Exception:
-                    pass
             else:
-                try:
+                with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
                     proc = psutil.Process(self.cached_pid)
                     if proc.is_running() and proc.name().lower() in self.target_process_names:
                         self._resolve_and_cache_process_paths(proc)
                         return proc
-                except psutil.NoSuchProcess, psutil.AccessDenied, Exception:
-                    pass
             self.cached_pid = None
             self._cached_create_time = None
             self.game_exe_path = None
@@ -328,14 +323,12 @@ class GameDetector:
             return None
 
         for proc in procs:
-            try:
+            with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
                 proc_name = proc.name()
                 if proc_name and proc_name.lower() in self.target_process_names:
                     self.cached_pid = proc.pid
                     self._resolve_and_cache_process_paths(proc)
                     return proc
-            except psutil.NoSuchProcess, psutil.AccessDenied, Exception:
-                continue
         self.game_exe_path = None
         self.game_win64_dir = None
         return None
@@ -350,6 +343,130 @@ class GameDetector:
         return self._language_reader.get_language(
             ini_path=ini_path, force=force, now_monotonic=now_monotonic
         )
+
+    def _reset_session_state(self, *, clear_process_identity: bool = False) -> None:
+        if clear_process_identity:
+            self.cached_pid = None
+            self._cached_create_time = None
+        self.game_exe_path = None
+        self.game_win64_dir = None
+        self.has_received_telemetry = False
+        self.current_tower_trial = None
+        self.last_raw_zone = ""
+        self.last_raw_checkpoint = ""
+        if self.bridge_provider is not None:
+            self.bridge_provider.reset()
+        if self.save_reader is not None:
+            self.save_reader.reset()
+        self.timer_tracker.reset()
+
+    def _sync_process_session(self, proc: ProcessLike) -> float | None:
+        proc_create_time: float | None = None
+        try:
+            proc_create_time = float(proc.create_time())
+        except Exception:
+            proc_create_time = None
+
+        if proc_create_time is not None:
+            if (
+                self._cached_create_time is not None
+                and self._cached_create_time != proc_create_time
+            ):
+                self._reset_session_state(clear_process_identity=False)
+                self._resolve_and_cache_process_paths(proc)
+            self._cached_create_time = proc_create_time
+        return proc_create_time
+
+    def _resolve_checkpoint(
+        self,
+        raw_checkpoint: str,
+        raw_zone: str,
+        *,
+        is_menu: bool,
+        is_continent: bool,
+        is_starting: bool,
+        is_tower: bool,
+    ) -> str:
+        if is_menu or is_continent or is_starting:
+            self.last_raw_checkpoint = ""
+            return ""
+        if raw_checkpoint:
+            self.last_raw_checkpoint = raw_checkpoint
+            return raw_checkpoint
+
+        resolved_cp: str | None = None
+        if self.save_reader is not None:
+            zone_to_check = raw_zone or self.last_raw_zone
+            if zone_to_check and not is_tower and zone_to_check.lower() != "starting":
+                resolved_cp = self.save_reader.resolve_checkpoint_for_zone(zone_to_check)
+
+        if resolved_cp:
+            self.last_raw_checkpoint = resolved_cp
+            return resolved_cp
+        if raw_zone and raw_zone == self.last_raw_zone:
+            return self.last_raw_checkpoint
+
+        self.last_raw_checkpoint = ""
+        return ""
+
+    @staticmethod
+    def _normalize_bridge_trial(bridge_trial: object) -> tuple[int, int] | str:
+        if isinstance(bridge_trial, (list, tuple)):
+            trial_seq = cast("tuple[Any, Any] | list[Any]", bridge_trial)
+            if len(trial_seq) == 2 and not any(isinstance(x, bool) for x in trial_seq):
+                try:
+                    return (int(trial_seq[0]), int(trial_seq[1]))
+                except ValueError, TypeError:
+                    return str(trial_seq)
+            return str(trial_seq)
+        return str(bridge_trial)
+
+    def _resolve_tower_combat(
+        self,
+        *,
+        is_tower: bool,
+        in_combat: bool,
+        data: RawGameData | None,
+        raw_enemy: str,
+        raw_enemies: list[str],
+    ) -> str:
+        if not (is_tower and in_combat):
+            self.current_tower_trial = None
+            return raw_enemy
+
+        effective_enemy = raw_enemy
+        bridge_trial = data.get("tower_trial") if data else None
+        if bridge_trial:
+            normalized_trial = self._normalize_bridge_trial(bridge_trial)
+            self.current_tower_trial = normalized_trial
+            canonical_boss = get_endless_tower_boss_index().get(normalized_trial)
+            if canonical_boss:
+                effective_enemy = canonical_boss
+            if effective_enemy == raw_enemy and (raw_enemy or raw_enemies):
+                _, clean_enemy = resolve_tower_trial(raw_enemy, enemies=raw_enemies)
+                if clean_enemy:
+                    effective_enemy = clean_enemy
+            return effective_enemy
+
+        if raw_enemy or raw_enemies:
+            trial_info, clean_enemy = resolve_tower_trial(raw_enemy, enemies=raw_enemies)
+            self.current_tower_trial = trial_info
+            if clean_enemy:
+                effective_enemy = clean_enemy
+        else:
+            self.current_tower_trial = None
+        return effective_enemy
+
+    def _derive_zone_key(self, raw_zone: str, *, is_starting: bool) -> str:
+        if is_starting:
+            return "Exploring"
+        zone_key = raw_zone.strip() or "Exploring"
+        if zone_key == "Exploring" and self.timer_tracker.current_zone_id not in (
+            None,
+            "Exploring",
+        ):
+            return self.timer_tracker.current_zone_id
+        return zone_key
 
     def get_game_state(
         self,
@@ -369,48 +486,11 @@ class GameDetector:
         proc = self.find_game_process(now_monotonic=current_monotonic, force=force)
 
         if not proc:
-            self.cached_pid = None
-            self._cached_create_time = None
-            self.game_exe_path = None
-            self.game_win64_dir = None
-            self.has_received_telemetry = False
-            self.current_tower_trial = None
-            self.last_raw_zone = ""
-            self.last_raw_checkpoint = ""
-            if self.bridge_provider is not None:
-                self.bridge_provider.reset()
-            if self.save_reader is not None:
-                self.save_reader.reset()
-            self.timer_tracker.reset()
+            self._reset_session_state(clear_process_identity=True)
             return GameState(is_running=False, game_language=self._language_reader.cached_language)
 
         lang = self.get_game_language(force=force, now_monotonic=current_monotonic)
-
-        # Extract process creation time safely only for the matched process
-        proc_create_time: float | None = None
-        try:
-            proc_create_time = float(proc.create_time())
-        except Exception:
-            proc_create_time = None
-
-        if proc_create_time is not None:
-            if (
-                self._cached_create_time is not None
-                and self._cached_create_time != proc_create_time
-            ):
-                self.has_received_telemetry = False
-                self.last_raw_zone = ""
-                self.last_raw_checkpoint = ""
-                self.current_tower_trial = None
-                self.game_exe_path = None
-                self.game_win64_dir = None
-                self._resolve_and_cache_process_paths(proc)
-                if self.bridge_provider is not None:
-                    self.bridge_provider.reset()
-                if self.save_reader is not None:
-                    self.save_reader.reset()
-                self.timer_tracker.reset()
-            self._cached_create_time = proc_create_time
+        proc_create_time = self._sync_process_session(proc)
 
         # Query configured telemetry provider
         data: RawGameData | None = (
@@ -439,7 +519,6 @@ class GameDetector:
             is_starting = True
             raw_zone = "Starting"
         else:
-            is_starting = False
             raw_zone = self.last_raw_zone
 
         raw_lower = raw_zone.lower()
@@ -453,81 +532,27 @@ class GameDetector:
             raw_checkpoint = ""
             in_combat = False
 
-        # Checkpoint resolution via active telemetry source with save reader fallback
-        if is_menu or is_continent or is_starting:
-            raw_checkpoint = ""
-            self.last_raw_checkpoint = ""
-        elif raw_checkpoint:
-            self.last_raw_checkpoint = raw_checkpoint
-        else:
-            # Fallback to save reader when bridge does not supply checkpoint
-            resolved_cp = None
-            if self.save_reader is not None:
-                zone_to_check = raw_zone or self.last_raw_zone
-                if zone_to_check and not is_tower and zone_to_check.lower() != "starting":
-                    resolved_cp = self.save_reader.resolve_checkpoint_for_zone(zone_to_check)
-
-            if resolved_cp:
-                raw_checkpoint = resolved_cp
-                self.last_raw_checkpoint = resolved_cp
-            elif raw_zone and raw_zone == self.last_raw_zone:
-                raw_checkpoint = self.last_raw_checkpoint
-            else:
-                raw_checkpoint = ""
-                self.last_raw_checkpoint = ""
+        raw_checkpoint = self._resolve_checkpoint(
+            raw_checkpoint,
+            raw_zone,
+            is_menu=is_menu,
+            is_continent=is_continent,
+            is_starting=is_starting,
+            is_tower=is_tower,
+        )
 
         if not is_starting:
             self.last_raw_zone = raw_zone
 
-        # Track Endless Tower stage and trial
-        effective_enemy = raw_enemy
-        if is_tower and in_combat:
-            bridge_trial = data.get("tower_trial") if data else None
-            if bridge_trial:
-                normalized_trial: tuple[int, int] | str
-                if isinstance(bridge_trial, (list, tuple)):
-                    trial_seq = cast("tuple[Any, Any] | list[Any]", bridge_trial)
-                    if len(trial_seq) == 2 and not any(isinstance(x, bool) for x in trial_seq):
-                        try:
-                            normalized_trial = (
-                                int(trial_seq[0]),
-                                int(trial_seq[1]),
-                            )
-                        except ValueError, TypeError:
-                            normalized_trial = str(trial_seq)
-                    else:
-                        normalized_trial = str(trial_seq)
-                else:
-                    normalized_trial = str(bridge_trial)
-                self.current_tower_trial = normalized_trial
-                canonical_boss = get_endless_tower_boss_index().get(normalized_trial)
-                if canonical_boss:
-                    effective_enemy = canonical_boss
-                if effective_enemy == raw_enemy and (raw_enemy or raw_enemies):
-                    _, clean_enemy = resolve_tower_trial(raw_enemy, enemies=raw_enemies)
-                    if clean_enemy:
-                        effective_enemy = clean_enemy
-            elif raw_enemy or raw_enemies:
-                trial_info, clean_enemy = resolve_tower_trial(raw_enemy, enemies=raw_enemies)
-                self.current_tower_trial = trial_info
-                if clean_enemy:
-                    effective_enemy = clean_enemy
-            else:
-                self.current_tower_trial = None
-        else:
-            self.current_tower_trial = None
+        effective_enemy = self._resolve_tower_combat(
+            is_tower=is_tower,
+            in_combat=in_combat,
+            data=data,
+            raw_enemy=raw_enemy,
+            raw_enemies=raw_enemies,
+        )
 
-        # Determine zone key and update state timing machine
-        if is_starting:
-            zone_key = "Exploring"
-        else:
-            zone_key = raw_zone.strip() or "Exploring"
-            if zone_key == "Exploring" and self.timer_tracker.current_zone_id not in (
-                None,
-                "Exploring",
-            ):
-                zone_key = self.timer_tracker.current_zone_id
-
+        zone_key = self._derive_zone_key(raw_zone, is_starting=is_starting)
         current_epoch = self.epoch_provider() if now_epoch is None else now_epoch
         effective_start = self.timer_tracker.update(
             zone_key=zone_key,
@@ -564,7 +589,6 @@ class GameDetector:
 
 
 __all__ = [
-    "TARGET_PROCESS_NAMES",
     "GameDetector",
     "GameProcessInfo",
     "GameState",

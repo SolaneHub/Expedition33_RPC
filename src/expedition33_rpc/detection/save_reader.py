@@ -126,38 +126,62 @@ class SaveFileReader:
         except Exception:
             return None
 
+    def _find_latest_sav(self, save_dir: str) -> tuple[os.stat_result, Path] | None:
+        save_dir_path = Path(save_dir)
+        try:
+            dir_mtime = save_dir_path.stat().st_mtime
+        except OSError:
+            return None
+
+        cached_entry = self._dir_sav_cache.get(save_dir)
+        if cached_entry is not None and cached_entry[0] == dir_mtime:
+            candidates = cached_entry[1]
+        else:
+            candidates = list(save_dir_path.glob("EXPEDITION_*.sav"))
+            self._dir_sav_cache[save_dir] = (dir_mtime, candidates)
+
+        if not candidates:
+            return None
+
+        valid_candidates: list[tuple[float, os.stat_result, Path]] = []
+        for p in candidates:
+            try:
+                st = p.stat()
+                if stat.S_ISREG(st.st_mode):
+                    valid_candidates.append((st.st_mtime, st, p))
+            except OSError:
+                continue
+
+        if not valid_candidates:
+            return None
+
+        _latest_mtime, st, latest_path = max(valid_candidates, key=lambda item: item[0])
+        return st, latest_path
+
+    @staticmethod
+    def _extract_checkpoint_from_mmap(sav_path: str) -> tuple[str | None, str | None]:
+        with (
+            open_file_shared_binary(sav_path) as f,
+            mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm,
+        ):
+            idx = mm.find(b"LastUsedSavePoint")
+            if idx == -1:
+                return None, None
+
+            endpos = min(idx + 4096, mm.size())
+            lvl_m = _RE_LEVEL_ASSET.search(mm, idx, endpos)
+            tag_m = _RE_SPAWN_POINT.search(mm, idx, endpos)
+            lvl = lvl_m.group(1).decode("latin1") if lvl_m else None
+            tag = tag_m.group(1).decode("latin1") if tag_m else None
+            return lvl, tag
+
     def read_checkpoint_from_save(self, save_dir: str) -> tuple[str | None, str | None]:
         """Extracts (level_name, spawn_point_tag) from the latest EXPEDITION_*.sav file."""
         try:
-            save_dir_path = Path(save_dir)
-            try:
-                dir_mtime = save_dir_path.stat().st_mtime
-            except OSError:
+            found = self._find_latest_sav(save_dir)
+            if found is None:
                 return None, None
-
-            cached_entry = self._dir_sav_cache.get(save_dir)
-            if cached_entry is not None and cached_entry[0] == dir_mtime:
-                candidates = cached_entry[1]
-            else:
-                candidates = list(save_dir_path.glob("EXPEDITION_*.sav"))
-                self._dir_sav_cache[save_dir] = (dir_mtime, candidates)
-
-            if not candidates:
-                return None, None
-
-            valid_candidates: list[tuple[float, os.stat_result, Path]] = []
-            for p in candidates:
-                try:
-                    st = p.stat()
-                    if stat.S_ISREG(st.st_mode):
-                        valid_candidates.append((st.st_mtime, st, p))
-                except OSError:
-                    continue
-
-            if not valid_candidates:
-                return None, None
-
-            _latest_mtime, st, latest_path = max(valid_candidates, key=lambda item: item[0])
+            st, latest_path = found
             sav_path = str(latest_path)
 
             cache_key = (st.st_mtime, st.st_size)
@@ -167,31 +191,12 @@ class SaveFileReader:
             ):
                 return self._checkpoint_cache[sav_path][2]
 
-            size = st.st_size
-            if size == 0:
+            if st.st_size == 0:
                 res: tuple[str | None, str | None] = (None, None)
-                self._checkpoint_cache[sav_path] = (st.st_mtime, st.st_size, res)
-                return res
-
-            with (
-                open_file_shared_binary(sav_path) as f,
-                mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm,
-            ):
-                idx = mm.find(b"LastUsedSavePoint")
-                if idx == -1:
-                    res = (None, None)
-                    self._checkpoint_cache[sav_path] = (st.st_mtime, st.st_size, res)
-                    return res
-
-                endpos = min(idx + 4096, mm.size())
-                lvl_m = _RE_LEVEL_ASSET.search(mm, idx, endpos)
-                tag_m = _RE_SPAWN_POINT.search(mm, idx, endpos)
-                lvl = lvl_m.group(1).decode("latin1") if lvl_m else None
-                tag = tag_m.group(1).decode("latin1") if tag_m else None
-
-                res = (lvl, tag)
-                self._checkpoint_cache[sav_path] = (st.st_mtime, st.st_size, res)
-                return res
+            else:
+                res = self._extract_checkpoint_from_mmap(sav_path)
+            self._checkpoint_cache[sav_path] = (st.st_mtime, st.st_size, res)
+            return res
         except Exception:
             return None, None
 

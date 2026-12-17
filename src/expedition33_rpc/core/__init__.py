@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
-from expedition33_rpc.core.platform import is_already_running, release_single_instance_lock
+from expedition33_rpc.core.platform import SingleInstanceLock
 from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.core.settings import SettingsService
 from expedition33_rpc.core.startup import (
@@ -16,11 +16,10 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SettingsService",
+    "SingleInstanceLock",
     "get_resource_path",
-    "is_already_running",
     "is_startup_enabled",
     "main",
-    "release_single_instance_lock",
     "set_startup_enabled",
     "toggle_startup",
 ]

@@ -44,7 +44,8 @@ class PresencePayload:
 def get_presentation_strings(lang: str) -> Mapping[str, str]:
     """Retrieves presentation formatting strings for the specified language with fallback."""
     canon = normalize_language_code(lang)
-    return game_data.LOCALIZED_PRESENTATION.get(canon, game_data.LOCALIZED_PRESENTATION["en-US"])
+    strings = game_data.get_localized_presentation_for_lang(canon)
+    return strings or game_data.get_localized_presentation_for_lang("en-US")
 
 
 def format_location_name(game_state: GameState) -> str:
@@ -57,7 +58,7 @@ def format_location_name(game_state: GameState) -> str:
         match cast("object", game_state.tower_stage_trial):
             case (int() as stg, int() as trl):
                 trial_key = f"ST_BattleTowerStages_Stage_{stg:02d}_Trial_{trl:02d}"
-                lang_trials = game_data.TOWER_STAGES_BY_LANG.get(canon, {})
+                lang_trials = game_data.get_tower_stages(canon)
                 if canon in ("it", "en-US") or trial_key not in lang_trials:
                     trial_label = strings["stage_trial"].format(stage=stg, trial=trl)
                 else:

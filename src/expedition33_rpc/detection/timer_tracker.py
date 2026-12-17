@@ -32,6 +32,57 @@ class ZoneTimerTracker:
         self.in_combat_prev = False
         self.last_tower_trial = None
 
+    def _accumulate_combat_pause(self, now_monotonic: float) -> None:
+        if self._combat_start_monotonic is not None:
+            self.zone_paused_duration += max(0.0, now_monotonic - self._combat_start_monotonic)
+
+    def _on_zone_change(
+        self,
+        zone_key: str,
+        in_combat: bool,
+        current_tower_trial: tuple[int, int] | str | None,
+        now_epoch: float,
+        now_monotonic: float,
+    ) -> None:
+        self.current_zone_id = zone_key
+        self.zone_start_time = now_epoch
+        self.zone_paused_duration = 0.0
+        self.last_tower_trial = current_tower_trial
+        if in_combat:
+            self.combat_start_time = now_epoch
+            self._combat_start_monotonic = now_monotonic
+            self.in_combat_prev = True
+        else:
+            self.combat_start_time = None
+            self._combat_start_monotonic = None
+            self.in_combat_prev = False
+
+    def _on_same_zone_transition(
+        self,
+        in_combat: bool,
+        is_tower: bool,
+        current_tower_trial: tuple[int, int] | str | None,
+        now_epoch: float,
+        now_monotonic: float,
+    ) -> None:
+        if not self.in_combat_prev and in_combat:
+            self.combat_start_time = now_epoch
+            self._combat_start_monotonic = now_monotonic
+            self.in_combat_prev = True
+            self.last_tower_trial = current_tower_trial
+        elif self.in_combat_prev and in_combat:
+            if is_tower and current_tower_trial != self.last_tower_trial:
+                self._accumulate_combat_pause(now_monotonic)
+                self.combat_start_time = now_epoch
+                self._combat_start_monotonic = now_monotonic
+                self.last_tower_trial = current_tower_trial
+        elif self.in_combat_prev and not in_combat:
+            self._accumulate_combat_pause(now_monotonic)
+            self.combat_start_time = None
+            self._combat_start_monotonic = None
+            self.in_combat_prev = False
+            self.last_tower_trial = None
+
     def update(
         self,
         zone_key: str,
@@ -58,44 +109,11 @@ class ZoneTimerTracker:
             now_monotonic = time.monotonic()
 
         if self.current_zone_id != zone_key:
-            # Zone changed: reset zone timer from 0 for the new zone
-            self.current_zone_id = zone_key
-            self.zone_start_time = now_epoch
-            self.zone_paused_duration = 0.0
-            self.last_tower_trial = current_tower_trial
-            if in_combat:
-                self.combat_start_time = now_epoch
-                self._combat_start_monotonic = now_monotonic
-                self.in_combat_prev = True
-            else:
-                self.combat_start_time = None
-                self._combat_start_monotonic = None
-                self.in_combat_prev = False
-        # Same zone
-        elif not self.in_combat_prev and in_combat:
-            # Entered combat: start combat timer from 0
-            self.combat_start_time = now_epoch
-            self._combat_start_monotonic = now_monotonic
-            self.in_combat_prev = True
-            self.last_tower_trial = current_tower_trial
-        elif self.in_combat_prev and in_combat:
-            # Still in combat. Check if tower trial chained directly without an exploration break
-            if is_tower and current_tower_trial != self.last_tower_trial:
-                if self._combat_start_monotonic is not None:
-                    self.zone_paused_duration += max(
-                        0.0, now_monotonic - self._combat_start_monotonic
-                    )
-                self.combat_start_time = now_epoch
-                self._combat_start_monotonic = now_monotonic
-                self.last_tower_trial = current_tower_trial
-        elif self.in_combat_prev and not in_combat:
-            # Exited combat: freeze/pause zone timer during combat and resume exploration timer
-            if self._combat_start_monotonic is not None:
-                self.zone_paused_duration += max(0.0, now_monotonic - self._combat_start_monotonic)
-            self.combat_start_time = None
-            self._combat_start_monotonic = None
-            self.in_combat_prev = False
-            self.last_tower_trial = None
+            self._on_zone_change(zone_key, in_combat, current_tower_trial, now_epoch, now_monotonic)
+        else:
+            self._on_same_zone_transition(
+                in_combat, is_tower, current_tower_trial, now_epoch, now_monotonic
+            )
 
         if in_combat:
             return self.combat_start_time or now_epoch

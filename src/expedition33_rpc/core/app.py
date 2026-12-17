@@ -6,7 +6,7 @@ from typing import Protocol
 
 import expedition33_rpc.core.orchestrator as orchestrator_module
 import expedition33_rpc.ui.tray_app as tray_app_module
-from expedition33_rpc.core.platform import is_already_running, release_single_instance_lock
+from expedition33_rpc.core.platform import SingleInstanceLock
 from expedition33_rpc.core.settings import SettingsService
 from expedition33_rpc.core.smoke import run_smoke_test
 
@@ -31,11 +31,14 @@ def main(
     if "--smoke-test" in args:
         run_smoke_test()
 
-    check_running = is_already_running if is_running_check is None else is_running_check
+    instance_lock = SingleInstanceLock()
+    check_running = (
+        (lambda: not instance_lock.acquire()) if is_running_check is None else is_running_check
+    )
     if check_running():
         sys.exit(0)
 
-    cleanup_lock = release_single_instance_lock if release_lock is None else release_lock
+    cleanup_lock = instance_lock.release if release_lock is None else release_lock
     try:
         active_settings = SettingsService() if settings_service is None else settings_service
         active_orchestrator = (

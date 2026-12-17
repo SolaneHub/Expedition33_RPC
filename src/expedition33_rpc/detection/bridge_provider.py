@@ -69,75 +69,68 @@ class BridgeStateProvider:
                     break
         return None
 
+    def _is_bridge_fresh(self, bridge: dict[str, Any], min_valid_timestamp: float | None) -> bool:
+        bridge_ts = bridge.get("timestamp")
+        if bridge_ts is None:
+            return True
+        now_epoch = self.epoch_provider()
+        try:
+            ts_val = float(bridge_ts)
+        except Exception:
+            return False
+        if abs(now_epoch - ts_val) > 5.0:
+            return False
+        return not (min_valid_timestamp is not None and ts_val < (min_valid_timestamp - 10))
+
+    @staticmethod
+    def _parse_tower_trial(raw_trial: object) -> TowerTrial | None:
+        if isinstance(raw_trial, list):
+            trial_items = cast("list[Any]", raw_trial)
+            if len(trial_items) == 2 and not any(isinstance(x, bool) for x in trial_items):
+                try:
+                    return (int(trial_items[0]), int(trial_items[1]))
+                except ValueError, TypeError:
+                    return None
+            return None
+        if isinstance(raw_trial, str) and raw_trial:
+            return raw_trial
+        return None
+
+    @classmethod
+    def _parse_bridge_payload(cls, bridge: dict[str, Any]) -> RawGameData:
+        raw_zone = (
+            bridge.get("raw_zone") if bridge.get("raw_zone") is not None else bridge.get("zone")
+        )
+        raw_enemy = bridge.get("enemy_name")
+        raw_checkpoint = bridge.get("checkpoint")
+        raw_floor = (
+            bridge.get("floor") if bridge.get("floor") is not None else bridge.get("tower_floor")
+        )
+        raw_enemies = bridge.get("enemies")
+
+        return {
+            "raw_zone": str(raw_zone) if raw_zone is not None else "",
+            "in_combat": bool(bridge.get("in_combat", False)),
+            "enemy_name": str(raw_enemy) if (isinstance(raw_enemy, str) and raw_enemy) else "",
+            "enemies": (
+                [str(e) for e in cast("list[object]", raw_enemies) if e]
+                if isinstance(raw_enemies, list)
+                else []
+            ),
+            "tower_floor": (
+                raw_floor
+                if isinstance(raw_floor, int) and not isinstance(raw_floor, bool)
+                else None
+            ),
+            "tower_trial": cls._parse_tower_trial(bridge.get("tower_trial")),
+            "checkpoint": str(raw_checkpoint) if raw_checkpoint is not None else "",
+        }
+
     def read_game_data(self, min_valid_timestamp: float | None = None) -> RawGameData | None:
         bridge = self.read_bridge_status()
         if bridge:
-            bridge_ts = bridge.get("timestamp")
-            is_fresh = True
-            now_epoch = self.epoch_provider()
-            if bridge_ts is not None:
-                try:
-                    ts_val = float(bridge_ts)
-                    if abs(now_epoch - ts_val) > 5.0 or (
-                        min_valid_timestamp is not None and ts_val < (min_valid_timestamp - 10)
-                    ):
-                        is_fresh = False
-                except Exception:
-                    is_fresh = False
-
-            if is_fresh:
-                raw_zone = (
-                    bridge.get("raw_zone")
-                    if bridge.get("raw_zone") is not None
-                    else bridge.get("zone")
-                )
-                raw_zone_str = str(raw_zone) if raw_zone is not None else ""
-
-                raw_enemy = bridge.get("enemy_name")
-                enemy_str = str(raw_enemy) if (isinstance(raw_enemy, str) and raw_enemy) else ""
-
-                raw_checkpoint = bridge.get("checkpoint")
-                checkpoint_str = str(raw_checkpoint) if raw_checkpoint is not None else ""
-
-                raw_floor = (
-                    bridge.get("floor")
-                    if bridge.get("floor") is not None
-                    else bridge.get("tower_floor")
-                )
-                tower_floor = (
-                    raw_floor
-                    if isinstance(raw_floor, int) and not isinstance(raw_floor, bool)
-                    else None
-                )
-
-                raw_enemies = bridge.get("enemies")
-                enemies_list: list[str] = (
-                    [str(e) for e in cast("list[object]", raw_enemies) if e]
-                    if isinstance(raw_enemies, list)
-                    else []
-                )
-
-                raw_trial = bridge.get("tower_trial")
-                tower_trial: TowerTrial | None = None
-                if isinstance(raw_trial, list):
-                    trial_items = cast("list[Any]", raw_trial)
-                    if len(trial_items) == 2 and not any(isinstance(x, bool) for x in trial_items):
-                        try:
-                            tower_trial = (int(trial_items[0]), int(trial_items[1]))
-                        except ValueError, TypeError:
-                            tower_trial = None
-                elif isinstance(raw_trial, str) and raw_trial:
-                    tower_trial = raw_trial
-
-                data: RawGameData = {
-                    "raw_zone": raw_zone_str,
-                    "in_combat": bool(bridge.get("in_combat", False)),
-                    "enemy_name": enemy_str,
-                    "enemies": enemies_list,
-                    "tower_floor": tower_floor,
-                    "tower_trial": tower_trial,
-                    "checkpoint": checkpoint_str,
-                }
+            if self._is_bridge_fresh(bridge, min_valid_timestamp):
+                data = self._parse_bridge_payload(bridge)
                 self._last_valid_data = data
                 self._last_valid_monotonic = self.monotonic_provider()
                 return data

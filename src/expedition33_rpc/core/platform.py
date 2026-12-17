@@ -158,11 +158,9 @@ class SingleInstanceLock:
         )
 
         if self._flock_file is not None and not getattr(self._flock_file, "closed", False):
-            try:
+            with contextlib.suppress(OSError):
                 if Path(self._flock_file.name).resolve() == target_path.resolve():
                     return True
-            except Exception:
-                pass
             self._release_posix()
 
         f: Any = None
@@ -207,34 +205,6 @@ class SingleInstanceLock:
 
     def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.release()
-
-
-_global_single_instance_lock = SingleInstanceLock()
-
-
-def is_already_running(
-    mutex_name: str | None = None,
-    lock_path: Path | str | None = None,
-) -> bool:
-    """Checks if another instance of Expedition 33 RPC is already running across Windows (Named Mutex) and POSIX (flock)."""
-    global _global_single_instance_lock
-    if sys.platform == "win32":
-        if mutex_name is not None:
-            _global_single_instance_lock.release()
-            _global_single_instance_lock = SingleInstanceLock(mutex_name=mutex_name)
-        return not _global_single_instance_lock.acquire()
-
-    if lock_path is not None:
-        _global_single_instance_lock.release()
-        _global_single_instance_lock = SingleInstanceLock(lock_path=lock_path)
-    return not _global_single_instance_lock.acquire()
-
-
-def release_single_instance_lock() -> None:
-    """Releases any single-instance mutex or file lock held by this process."""
-    global _global_single_instance_lock
-    _global_single_instance_lock.release()
-    _global_single_instance_lock = SingleInstanceLock()
 
 
 # ---------------------------------------------------------------------------
@@ -385,6 +355,26 @@ def open_discord_pipe(path: str, timeout: float = 5.0) -> Any:
     return sock
 
 
+def _resolve_win32_pipe_handle(pipe_or_fd: Any) -> Any:
+    if isinstance(pipe_or_fd, int):
+        if _msvcrt is None:
+            return pipe_or_fd
+        try:
+            return _msvcrt.get_osfhandle(pipe_or_fd)
+        except AttributeError, OSError, ValueError:
+            return pipe_or_fd
+
+    fileno_fn = getattr(pipe_or_fd, "fileno", None)
+    if callable(fileno_fn):
+        try:
+            fd = fileno_fn()
+            if isinstance(fd, int) and _msvcrt is not None:
+                return _msvcrt.get_osfhandle(fd)
+        except AttributeError, OSError, ValueError:
+            return None
+    return None
+
+
 def peek_named_pipe_ready(
     pipe_or_fd: Any,
     timeout: float = 0.0,
@@ -403,25 +393,7 @@ def peek_named_pipe_ready(
     if sys.platform != "win32":
         return True
 
-    handle: Any = None
-    if isinstance(pipe_or_fd, int):
-        if _msvcrt is not None:
-            try:
-                handle = _msvcrt.get_osfhandle(pipe_or_fd)
-            except AttributeError, OSError, ValueError:
-                handle = pipe_or_fd
-        else:
-            handle = pipe_or_fd
-    else:
-        fileno_fn = getattr(pipe_or_fd, "fileno", None)
-        if callable(fileno_fn):
-            try:
-                fd = fileno_fn()
-                if isinstance(fd, int) and _msvcrt is not None:
-                    handle = _msvcrt.get_osfhandle(fd)
-            except AttributeError, OSError, ValueError:
-                pass
-
+    handle = _resolve_win32_pipe_handle(pipe_or_fd)
     if handle is None or handle in (_INVALID_HANDLE_VALUE, -1, 0, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF):
         return True
 
@@ -506,13 +478,11 @@ def prompt_folder_selection(
 
 __all__ = [
     "SingleInstanceLock",
-    "is_already_running",
     "open_discord_pipe",
     "open_file_shared_binary",
     "peek_named_pipe_ready",
     "prompt_folder_selection",
     "read_file_shared_text",
-    "release_single_instance_lock",
     "winreg",
     "winreg_delete_value",
     "winreg_read_value",

@@ -43,7 +43,7 @@ class SettingsService:
         """Loads settings from the JSON configuration file, falling back to defaults."""
         with self._lock:
             if self.path.is_file():
-                try:
+                with contextlib.suppress(OSError, json.JSONDecodeError, ValueError):
                     raw_loaded: object = json.loads(self.path.read_text(encoding="utf-8"))
                     if isinstance(raw_loaded, dict):
                         typed_loaded = {
@@ -52,8 +52,6 @@ class SettingsService:
                         self._raw_data = typed_loaded
                         self._anti_spoiler = bool(typed_loaded.get("anti_spoiler", False))
                         return self._anti_spoiler
-                except Exception:
-                    pass
             self._raw_data = {}
             self._anti_spoiler = False
             return self._anti_spoiler

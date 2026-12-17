@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -53,7 +54,7 @@ class GameLanguageReader:
                 r"%LOCALAPPDATA%\Sandfall\Saved\Config\Windows\GameUserSettings.ini"
             )
         ini_file = Path(target_ini)
-        try:
+        with contextlib.suppress(OSError, ValueError):
             if ini_file.is_file():
                 current_mtime = ini_file.stat().st_mtime
                 if self._last_ini_path == ini_file and self._last_ini_mtime == current_mtime:
@@ -72,6 +73,4 @@ class GameLanguageReader:
                 self._last_ini_mtime = current_mtime
                 self._last_ini_path = ini_file
                 return lang
-        except Exception:
-            pass
         return self._cached_language

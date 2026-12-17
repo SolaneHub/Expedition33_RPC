@@ -11,7 +11,7 @@ from typing import Any
 
 from expedition33_rpc.core.platform import winreg as platform_winreg
 from expedition33_rpc.core.platform import winreg_read_value
-from expedition33_rpc.detection.game_data import TARGET_PROCESS_NAMES
+from expedition33_rpc.detection.game_data import get_target_process_names
 
 DEFAULT_STEAM_APP_ID: str = "1903340"
 
@@ -217,7 +217,7 @@ class SteamCompatResolver:
         targets = (
             target_names
             if target_names is not None
-            else {name.lower() for name in TARGET_PROCESS_NAMES}
+            else {name.lower() for name in get_target_process_names()}
         )
 
         libraries = self.get_steam_libraries()

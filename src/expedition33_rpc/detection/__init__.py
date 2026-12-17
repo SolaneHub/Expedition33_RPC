@@ -6,8 +6,8 @@ from expedition33_rpc.detection.detector import (
     GameState,
 )
 from expedition33_rpc.detection.game_data import (
-    ENDLESS_TOWER_TRIALS,
-    TARGET_PROCESS_NAMES,
+    get_endless_tower_trials,
+    get_target_process_names,
 )
 from expedition33_rpc.detection.normalization import (
     format_checkpoint_tag,
@@ -20,8 +20,6 @@ from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
 from expedition33_rpc.detection.timer_tracker import ZoneTimerTracker
 
 __all__ = [
-    "ENDLESS_TOWER_TRIALS",
-    "TARGET_PROCESS_NAMES",
     "BridgeStateProvider",
     "GameDetector",
     "GameState",
@@ -30,6 +28,8 @@ __all__ = [
     "format_checkpoint_tag",
     "format_enemy_name",
     "format_zone_name",
+    "get_endless_tower_trials",
+    "get_target_process_names",
     "resolve_tower_trial",
     "strip_accents",
 ]

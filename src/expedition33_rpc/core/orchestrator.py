@@ -307,6 +307,62 @@ class AppOrchestrator:
                 logger.error("Bridge auto-install check failed: %s", e)
             return False
 
+    @staticmethod
+    def _is_new_game_process(prev_state: GameState, state: GameState) -> bool:
+        return state.is_running and (
+            not prev_state.is_running
+            or state.process_pid != prev_state.process_pid
+            or (
+                state.process_create_time is not None
+                and prev_state.process_create_time is not None
+                and state.process_create_time != prev_state.process_create_time
+            )
+        )
+
+    def _start_async_bridge_install(self, state: GameState, anti_spoiler: bool) -> None:
+        self._notify_state_change(state, anti_spoiler)
+        target_dir = state.win64_dir
+        now_val = self.monotonic_provider()
+        win64_dir_str = str(target_dir) if target_dir else None
+        exe_path_val = state.exe_path
+
+        def _async_install() -> None:
+            try:
+                installed = self.check_and_auto_install_bridge(
+                    now_monotonic=now_val,
+                    known_win64_dir=win64_dir_str,
+                    known_exe_path=exe_path_val,
+                )
+                if installed and not self._is_stopping():
+                    self._notify_state_change(
+                        self.current_state,
+                        self.settings_service.is_anti_spoiler_enabled(),
+                    )
+            except Exception as e:
+                logger.error("Combat Bridge async auto-install failed: %s", e)
+
+        with self._bridge_lock:
+            is_installing = bool(
+                self._bridge_install_thread and self._bridge_install_thread.is_alive()
+            )
+            if not is_installing and not self._is_stopping():
+                install_thread = threading.Thread(
+                    target=_async_install,
+                    name="BridgeAutoInstallerThread",
+                    daemon=True,
+                )
+                self._bridge_install_thread = install_thread
+                install_thread.start()
+
+    def _refresh_bridge_installed_state(self, target_dir: Path | None) -> None:
+        with contextlib.suppress(Exception):
+            with self._bridge_lock:
+                seq_before = self._bridge_state_seq
+            installed = self.bridge_installer.is_bridge_installed(target_dir)
+            with self._bridge_lock:
+                if self._bridge_state_seq == seq_before:
+                    self._bridge_installed = installed
+
     def step_update(self) -> GameState | None:
         """Executes a single synchronous telemetry polling and presence update tick."""
         if self._is_stopping():
@@ -320,68 +376,19 @@ class AppOrchestrator:
             if self._is_stopping():
                 return None
 
-            if state.is_running:
-                payload = build_presence_payload(state, anti_spoiler=anti_spoiler)
-                self.rpc_manager.update_presence(payload, pid=state.process_pid)
-            else:
-                self.rpc_manager.update_presence(None, pid=state.process_pid)
-
-            # Event-driven bridge check on game process detection
-            is_new_process = state.is_running and (
-                not prev_state.is_running
-                or state.process_pid != prev_state.process_pid
-                or (
-                    state.process_create_time is not None
-                    and prev_state.process_create_time is not None
-                    and state.process_create_time != prev_state.process_create_time
-                )
+            payload = (
+                build_presence_payload(state, anti_spoiler=anti_spoiler)
+                if state.is_running
+                else None
             )
+            self.rpc_manager.update_presence(payload, pid=state.process_pid)
 
+            is_new_process = self._is_new_game_process(prev_state, state)
             if is_new_process and self.auto_install_bridge:
-                self._notify_state_change(state, anti_spoiler)
-                target_dir = state.win64_dir
-                now_val = self.monotonic_provider()
-                win64_dir_str = str(target_dir) if target_dir else None
-                exe_path_val = state.exe_path
-
-                def _async_install() -> None:
-                    try:
-                        installed = self.check_and_auto_install_bridge(
-                            now_monotonic=now_val,
-                            known_win64_dir=win64_dir_str,
-                            known_exe_path=exe_path_val,
-                        )
-                        if installed and not self._is_stopping():
-                            self._notify_state_change(
-                                self.current_state,
-                                self.settings_service.is_anti_spoiler_enabled(),
-                            )
-                    except Exception as e:
-                        logger.error("Combat Bridge async auto-install failed: %s", e)
-
-                with self._bridge_lock:
-                    is_installing = bool(
-                        self._bridge_install_thread and self._bridge_install_thread.is_alive()
-                    )
-                    if not is_installing and not self._is_stopping():
-                        install_thread = threading.Thread(
-                            target=_async_install,
-                            name="BridgeAutoInstallerThread",
-                            daemon=True,
-                        )
-                        self._bridge_install_thread = install_thread
-                        install_thread.start()
+                self._start_async_bridge_install(state, anti_spoiler)
             else:
                 if is_new_process:
-                    target_dir = state.win64_dir
-                    with contextlib.suppress(Exception):
-                        with self._bridge_lock:
-                            seq_before = self._bridge_state_seq
-                        installed = self.bridge_installer.is_bridge_installed(target_dir)
-                        with self._bridge_lock:
-                            if self._bridge_state_seq == seq_before:
-                                self._bridge_installed = installed
-
+                    self._refresh_bridge_installed_state(state.win64_dir)
                 self._notify_state_change(state, anti_spoiler)
 
             return state

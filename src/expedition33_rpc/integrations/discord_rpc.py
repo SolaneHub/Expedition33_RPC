@@ -241,6 +241,57 @@ class DiscordIPCClient:
             with contextlib.suppress(Exception):
                 sock.close()
 
+    def _connect_injected_transport(self, transport: IPCTransport) -> bool:
+        with contextlib.suppress(OSError, ValueError):
+            self._send_on_pipe(transport, OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
+            op, resp = self._recv_from_pipe(transport)
+            if op == OP_FRAME and (resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH"):
+                with self._lock:
+                    if self.is_connected:
+                        return True
+                    self._pipe = transport
+                    self.is_connected = True
+                    return True
+        self._close_handles(transport, None)
+        return False
+
+    def _attempt_pipe_handshake(self, path: str) -> bool | None:
+        sock: Any = None
+        pipe: IPCTransport | BinaryIO | None = None
+        try:
+            opened: Any = platform.open_discord_pipe(path, timeout=self.timeout)
+            if hasattr(opened, "makefile"):
+                sock = opened
+                pipe = opened.makefile("rwb", buffering=0)
+            else:
+                pipe = opened
+            if pipe is None:
+                raise ConnectionError("Failed to open Discord IPC pipe")
+
+            self._send_on_pipe(pipe, OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
+            op, resp = self._recv_from_pipe(pipe)
+            if op == OP_FRAME and (resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH"):
+                with self._lock:
+                    if self._is_stopping is not None and self._is_stopping():
+                        connect_result = False
+                    elif self.is_connected:
+                        connect_result = True
+                    else:
+                        self._pipe = pipe
+                        self._sock = sock
+                        self.is_connected = True
+                        return True
+                self._close_handles(pipe, sock)
+                return connect_result
+            self._close_handles(pipe, sock)
+            return None
+        except OSError, ValueError, ConnectionError:
+            self._close_handles(pipe, sock)
+            return None
+        except Exception:
+            self._close_handles(pipe, sock)
+            raise
+
     def connect(self, attempts: int | None = None) -> bool:
         """Attempts connection and protocol handshake with Discord IPC without holding locks during I/O."""
         with self._lock:
@@ -255,66 +306,17 @@ class DiscordIPCClient:
         self._close_handles(stale_pipe, stale_sock)
 
         if transport is not None:
-            try:
-                self._send_on_pipe(transport, OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
-                op, resp = self._recv_from_pipe(transport)
-                if op == OP_FRAME and (resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH"):
-                    with self._lock:
-                        if self.is_connected:
-                            return True
-                        self._pipe = transport
-                        self.is_connected = True
-                        return True
-            except Exception:
-                pass
-            self._close_handles(transport, None)
-            return False
+            return self._connect_injected_transport(transport)
 
         num_attempts = attempts if attempts is not None else (5 if self.custom_pipe_path else 1)
-        candidate_paths = self._candidate_pipe_paths()
-
-        for path in candidate_paths:
+        for path in self._candidate_pipe_paths():
             for attempt in range(num_attempts):
                 if self._is_stopping is not None and self._is_stopping():
                     return False
-                should_sleep = False
-                sock: Any = None
-                pipe: IPCTransport | BinaryIO | None = None
-                try:
-                    opened: Any = platform.open_discord_pipe(path, timeout=self.timeout)
-                    if hasattr(opened, "makefile"):
-                        sock = opened
-                        pipe = opened.makefile("rwb", buffering=0)
-                    else:
-                        pipe = opened
-                    if pipe is None:
-                        raise ConnectionError("Failed to open Discord IPC pipe")
-
-                    self._send_on_pipe(pipe, OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
-                    op, resp = self._recv_from_pipe(pipe)
-                    if op == OP_FRAME and (
-                        resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH"
-                    ):
-                        with self._lock:
-                            if self._is_stopping is not None and self._is_stopping():
-                                connect_result = False
-                            elif self.is_connected:
-                                connect_result = True
-                            else:
-                                self._pipe = pipe
-                                self._sock = sock
-                                self.is_connected = True
-                                return True
-                        self._close_handles(pipe, sock)
-                        return connect_result
-                    self._close_handles(pipe, sock)
-                except OSError, ValueError, ConnectionError:
-                    self._close_handles(pipe, sock)
-                    should_sleep = attempt < num_attempts - 1
-                except Exception:
-                    self._close_handles(pipe, sock)
-                    raise
-                if should_sleep:
+                outcome = self._attempt_pipe_handshake(path)
+                if outcome is not None:
+                    return outcome
+                if attempt < num_attempts - 1:
                     if self._is_stopping is not None and self._is_stopping():
                         return False
                     self._sleeper(0.025)
@@ -489,6 +491,24 @@ class DiscordRPCManager:
         with self._state_lock:
             return self._client.is_connected
 
+    def _is_retry_backoff_active_locked(self, now_monotonic: float) -> bool:
+        if self._retry_failures <= 0 or self.last_retry_time == 0.0:
+            return False
+        delay = min(30.0, self.base_retry_interval * (2 ** max(0, self._retry_failures - 1)))
+        if self._retry_failures > 1:
+            delay += self.jitter_provider(0.0, 0.5)
+        return now_monotonic - self.last_retry_time < delay
+
+    def _record_connect_outcome(self, connected: bool, now_monotonic: float) -> None:
+        with self._state_lock:
+            if connected:
+                self._retry_failures = 0
+                self.last_retry_time = 0.0
+                logger.info("Connected to Discord IPC (Client ID: %s)", self.client_id)
+            else:
+                self._retry_failures += 1
+                self.last_retry_time = now_monotonic
+
     def connect(self) -> bool:
         if self.is_stopping is not None and self.is_stopping():
             return False
@@ -500,17 +520,9 @@ class DiscordRPCManager:
             with self._state_lock:
                 if self._client.is_connected:
                     return True
-
                 now = self.monotonic_provider()
-                if self._retry_failures > 0 and self.last_retry_time != 0.0:
-                    delay = min(
-                        30.0, self.base_retry_interval * (2 ** max(0, self._retry_failures - 1))
-                    )
-                    if self._retry_failures > 1:
-                        delay += self.jitter_provider(0.0, 0.5)
-                    if now - self.last_retry_time < delay:
-                        return False
-
+                if self._is_retry_backoff_active_locked(now):
+                    return False
                 client = self._client
                 is_injected = self._is_injected_client
 
@@ -518,27 +530,17 @@ class DiscordRPCManager:
                 if not is_injected and not client.is_connected:
                     with contextlib.suppress(Exception):
                         client.close()
-                res = client.connect()
-                connected = bool(res)
+                connected = bool(client.connect())
                 if not connected and not is_injected:
                     with contextlib.suppress(Exception):
                         client.close()
-                with self._state_lock:
-                    if connected:
-                        self._retry_failures = 0
-                        self.last_retry_time = 0.0
-                        logger.info("Connected to Discord IPC (Client ID: %s)", self.client_id)
-                    else:
-                        self._retry_failures += 1
-                        self.last_retry_time = now
+                self._record_connect_outcome(connected, now)
                 return connected
             except Exception:
                 if not is_injected:
                     with contextlib.suppress(Exception):
                         client.close()
-                with self._state_lock:
-                    self._retry_failures += 1
-                    self.last_retry_time = now
+                self._record_connect_outcome(False, now)
                 return False
 
     def disconnect(self) -> None:
@@ -572,6 +574,71 @@ class DiscordRPCManager:
         with self._state_lock:
             self.last_update_state = None
 
+    def _clear_presence_idle(self, pid: int | None) -> bool:
+        with self._state_lock:
+            if not self._client.is_connected:
+                self.last_update_state = IDLE_PRESENCE_STATE
+                return True
+            if self.last_update_state is IDLE_PRESENCE_STATE:
+                return True
+            client = self._client
+
+        target_pid = pid if (pid and pid > 0) else os.getpid()
+        try:
+            success = client.clear_activity(pid=target_pid)
+            if not success and client.transport is None:
+                with contextlib.suppress(Exception):
+                    client.close()
+            with self._state_lock:
+                if success:
+                    self.last_update_state = IDLE_PRESENCE_STATE
+                    self._last_target_pid = target_pid
+                    return True
+                self._client.is_connected = False
+                return False
+        except Exception:
+            if client.transport is None:
+                with contextlib.suppress(Exception):
+                    client.close()
+            with self._state_lock:
+                self._client.is_connected = False
+            return False
+
+    def _send_activity_update(
+        self,
+        client: DiscordIPCClient,
+        fingerprint: PresenceFingerprint,
+    ) -> bool:
+        details_text, state_text, start_timestamp, large_image, large_text, target_pid = fingerprint
+        try:
+            success = client.set_activity(
+                pid=target_pid,
+                state=state_text,
+                details=details_text,
+                start_timestamp=start_timestamp,
+                large_image=large_image,
+                large_text=large_text,
+            )
+            if not success and client.transport is None:
+                with contextlib.suppress(Exception):
+                    client.close()
+            with self._state_lock:
+                if success:
+                    self.last_update_state = fingerprint
+                    self._last_target_pid = target_pid
+                    logger.info("Status updated: %s - %s", details_text, state_text)
+                    return True
+                self._client.is_connected = False
+                return False
+        except Exception as e:
+            logger.error("RPC update error: %s", e)
+            if client.transport is None:
+                with contextlib.suppress(Exception):
+                    client.close()
+            with self._state_lock:
+                self._client.is_connected = False
+            return False
+
     def update_presence(
         self,
         payload: PresencePayload | None,
@@ -591,56 +658,21 @@ class DiscordRPCManager:
                     self.last_update_state = None
 
             if payload is None:
-                with self._state_lock:
-                    if not self._client.is_connected:
-                        self.last_update_state = IDLE_PRESENCE_STATE
-                        return True
-                    already_idle = self.last_update_state is IDLE_PRESENCE_STATE
-                    client = self._client
-                if not already_idle:
-                    target_pid = pid if (pid and pid > 0) else os.getpid()
-                    try:
-                        success = client.clear_activity(pid=target_pid)
-                        if not success and client.transport is None:
-                            with contextlib.suppress(Exception):
-                                client.close()
-                        with self._state_lock:
-                            if success:
-                                self.last_update_state = IDLE_PRESENCE_STATE
-                                self._last_target_pid = target_pid
-                                return True
-                            self._client.is_connected = False
-                            return False
-                    except Exception:
-                        if client.transport is None:
-                            with contextlib.suppress(Exception):
-                                client.close()
-                        with self._state_lock:
-                            self._client.is_connected = False
-                        return False
-                return True
+                return self._clear_presence_idle(pid)
 
-            if not self.is_connected:
-                if self.is_stopping is not None and self.is_stopping():
-                    return False
-                if not self.connect():
-                    return False
+            if not self.is_connected and not self.connect():
+                return False
 
             target_pid = pid if (pid and pid > 0) else os.getpid()
 
             details_text = truncate_presence_field(payload.details) if payload.details else None
             state_text = truncate_presence_field(payload.state) if payload.state else None
-            start_timestamp = payload.start_timestamp
-            large_image = payload.large_image or "logo"
-            large_text = payload.large_text or "Clair Obscur: Expedition 33"
-
-            # Structured state fingerprint to avoid redundant IPC writes and delimiter collisions
             fingerprint: PresenceFingerprint = (
                 details_text,
                 state_text,
-                start_timestamp,
-                large_image,
-                large_text,
+                payload.start_timestamp,
+                payload.large_image or "logo",
+                payload.large_text or "Clair Obscur: Expedition 33",
                 target_pid,
             )
             with self._state_lock:
@@ -649,34 +681,7 @@ class DiscordRPCManager:
                     return True
                 client = self._client
 
-            try:
-                success = client.set_activity(
-                    pid=target_pid,
-                    state=state_text,
-                    details=details_text,
-                    start_timestamp=start_timestamp,
-                    large_image=large_image,
-                    large_text=large_text,
-                )
-                if not success and client.transport is None:
-                    with contextlib.suppress(Exception):
-                        client.close()
-                with self._state_lock:
-                    if success:
-                        self.last_update_state = fingerprint
-                        self._last_target_pid = target_pid
-                        logger.info("Status updated: %s - %s", details_text, state_text)
-                        return True
-                    self._client.is_connected = False
-                    return False
-            except Exception as e:
-                logger.error("RPC update error: %s", e)
-                if client.transport is None:
-                    with contextlib.suppress(Exception):
-                        client.close()
-                with self._state_lock:
-                    self._client.is_connected = False
-                return False
+            return self._send_activity_update(client, fingerprint)
 
 
 __all__ = [

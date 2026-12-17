@@ -212,12 +212,11 @@ class AppUpdater:
         """Queries GitHub Releases API for the latest release."""
         return self._check_for_updates()
 
-    def _check_for_updates(
+    def _begin_update_check(
         self,
-        expected_generation: int | None = None,
-        cancel_event: threading.Event | None = None,
-    ) -> UpdateInfo | None:
-        """Queries GitHub Releases API bound to an optional worker generation and cancel event."""
+        expected_generation: int | None,
+        cancel_event: threading.Event | None,
+    ) -> int | None:
         notify_checking = False
         with self._lock:
             if self._is_cancelled_locked(expected_generation, cancel_event):
@@ -230,6 +229,98 @@ class AppUpdater:
                 notify_checking = True
         if notify_checking:
             self._notify_state_change()
+        return start_generation
+
+    def _is_check_cancelled(
+        self,
+        start_generation: int,
+        cancel_event: threading.Event | None,
+    ) -> bool:
+        with self._lock:
+            return self._is_cancelled_locked(start_generation, cancel_event)
+
+    def _record_check_error(
+        self,
+        msg: str,
+        start_generation: int,
+        cancel_event: threading.Event | None,
+    ) -> None:
+        if self._is_check_cancelled(start_generation, cancel_event):
+            return
+        logger.error(msg)
+        self._set_state(
+            UpdateState.ERROR,
+            error_msg=msg,
+            expected_generation=start_generation,
+            cancel_event=cancel_event,
+        )
+
+    def _process_release_payload(
+        self,
+        data: object,
+        start_generation: int,
+        cancel_event: threading.Event | None,
+    ) -> UpdateInfo | None:
+        if not isinstance(data, dict):
+            msg = f"Invalid release data format: expected dict, got {type(data).__name__}"
+            self._record_check_error(msg, start_generation, cancel_event)
+            return None
+
+        raw_dict = cast("dict[str, Any]", data)
+        raw_tag = raw_dict.get("tag_name")
+        if not isinstance(raw_tag, str) or not raw_tag.strip():
+            self._record_check_error(
+                "Release missing valid tag_name", start_generation, cancel_event
+            )
+            return None
+
+        tag_name: str = raw_tag.strip()
+        remote_tuple = parse_version(tag_name)
+        raw_html_url = raw_dict.get("html_url", DEFAULT_RELEASE_URL)
+        html_url = validate_release_url(raw_html_url if isinstance(raw_html_url, str) else None)
+
+        logger.info(
+            "Remote version: %s (%s) | Current: %s (%s)",
+            tag_name,
+            remote_tuple,
+            self.current_version,
+            self.current_version_tuple,
+        )
+
+        if remote_tuple > self.current_version_tuple:
+            info = UpdateInfo(
+                tag_name=tag_name,
+                version_tuple=remote_tuple,
+                html_url=html_url,
+            )
+            if not self._set_state(
+                UpdateState.AVAILABLE,
+                available_update=info,
+                expected_generation=start_generation,
+                cancel_event=cancel_event,
+            ):
+                return None
+            logger.info("Update available: %s", tag_name)
+            return info
+
+        if not self._set_state(
+            UpdateState.UP_TO_DATE,
+            expected_generation=start_generation,
+            cancel_event=cancel_event,
+        ):
+            return None
+        logger.info("Application is up to date.")
+        return None
+
+    def _check_for_updates(
+        self,
+        expected_generation: int | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> UpdateInfo | None:
+        """Queries GitHub Releases API bound to an optional worker generation and cancel event."""
+        start_generation = self._begin_update_check(expected_generation, cancel_event)
+        if start_generation is None:
+            return None
 
         logger.info("Checking for updates against %s...", self.api_url)
 
@@ -242,117 +333,28 @@ class AppUpdater:
                 self._http_opener if self._http_opener is not None else urllib.request.urlopen
             )
             with opener(req, timeout=self.timeout) as response:
-                with self._lock:
-                    if self._is_cancelled_locked(start_generation, cancel_event):
-                        return None
+                if self._is_check_cancelled(start_generation, cancel_event):
+                    return None
                 raw_bytes = cast("bytes", response.read())
                 data = cast("object", json.loads(raw_bytes.decode("utf-8")))
 
-            with self._lock:
-                if self._is_cancelled_locked(start_generation, cancel_event):
-                    return None
-
-            if not isinstance(data, dict):
-                msg = f"Invalid release data format: expected dict, got {type(data).__name__}"
-                logger.error(msg)
-                self._set_state(
-                    UpdateState.ERROR,
-                    error_msg=msg,
-                    expected_generation=start_generation,
-                    cancel_event=cancel_event,
-                )
+            if self._is_check_cancelled(start_generation, cancel_event):
                 return None
 
-            raw_dict = cast("dict[str, Any]", data)
-            raw_tag = raw_dict.get("tag_name")
-            if not isinstance(raw_tag, str) or not raw_tag.strip():
-                msg = "Release missing valid tag_name"
-                logger.error(msg)
-                self._set_state(
-                    UpdateState.ERROR,
-                    error_msg=msg,
-                    expected_generation=start_generation,
-                    cancel_event=cancel_event,
-                )
-                return None
-
-            tag_name: str = raw_tag.strip()
-            remote_tuple = parse_version(tag_name)
-            raw_html_url = raw_dict.get("html_url", DEFAULT_RELEASE_URL)
-            html_url = validate_release_url(raw_html_url if isinstance(raw_html_url, str) else None)
-
-            logger.info(
-                "Remote version: %s (%s) | Current: %s (%s)",
-                tag_name,
-                remote_tuple,
-                self.current_version,
-                self.current_version_tuple,
-            )
-
-            if remote_tuple > self.current_version_tuple:
-                info = UpdateInfo(
-                    tag_name=tag_name,
-                    version_tuple=remote_tuple,
-                    html_url=html_url,
-                )
-                if not self._set_state(
-                    UpdateState.AVAILABLE,
-                    available_update=info,
-                    expected_generation=start_generation,
-                    cancel_event=cancel_event,
-                ):
-                    return None
-                logger.info("Update available: %s", tag_name)
-                return info
-
-            if not self._set_state(
-                UpdateState.UP_TO_DATE,
-                expected_generation=start_generation,
-                cancel_event=cancel_event,
-            ):
-                return None
-            logger.info("Application is up to date.")
-            return None
+            return self._process_release_payload(data, start_generation, cancel_event)
 
         except urllib.error.HTTPError as e:
-            with self._lock:
-                if self._is_cancelled_locked(start_generation, cancel_event):
-                    return None
-            msg = f"HTTP error {e.code}: {e.reason}"
-            logger.error("HTTP error %s: %s", e.code, e.reason)
-            self._set_state(
-                UpdateState.ERROR,
-                error_msg=msg,
-                expected_generation=start_generation,
-                cancel_event=cancel_event,
+            self._record_check_error(
+                f"HTTP error {e.code}: {e.reason}", start_generation, cancel_event
             )
             return None
         except urllib.error.URLError as e:
-            with self._lock:
-                if self._is_cancelled_locked(start_generation, cancel_event):
-                    return None
-            msg = f"Network connection error: {e.reason}"
-            logger.error("Network connection error: %s", e.reason)
-            self._set_state(
-                UpdateState.ERROR,
-                error_msg=msg,
-                expected_generation=start_generation,
-                cancel_event=cancel_event,
+            self._record_check_error(
+                f"Network connection error: {e.reason}", start_generation, cancel_event
             )
             return None
-
         except Exception as e:
-            with self._lock:
-                if self._is_cancelled_locked(start_generation, cancel_event):
-                    return None
-            msg = f"Update check failed: {e}"
-            logger.error("Update check failed: %s", e)
-            self._set_state(
-                UpdateState.ERROR,
-                error_msg=msg,
-                expected_generation=start_generation,
-                cancel_event=cancel_event,
-            )
+            self._record_check_error(f"Update check failed: {e}", start_generation, cancel_event)
             return None
 
     def cancel(self) -> None:

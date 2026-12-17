@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import zipfile
@@ -11,7 +12,7 @@ import psutil
 
 from expedition33_rpc.core.platform import winreg
 from expedition33_rpc.core.resources import get_resource_path
-from expedition33_rpc.detection.game_data import TARGET_PROCESS_NAMES
+from expedition33_rpc.detection.game_data import get_target_process_names
 from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
 
 if TYPE_CHECKING:
@@ -33,7 +34,7 @@ def _find_win64_from_running_processes(
         return None
 
     for proc in procs:
-        try:
+        with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
             name: str | None = proc.name() if callable(getattr(proc, "name", None)) else None
             exe_path: str | None = proc.exe() if callable(getattr(proc, "exe", None)) else None
 
@@ -41,8 +42,6 @@ def _find_win64_from_running_processes(
                 target_dir = os.path.dirname(os.path.abspath(exe_path))
                 if os.path.basename(target_dir).lower() in ("win64", "wingdk"):
                     return target_dir
-        except psutil.NoSuchProcess, psutil.AccessDenied, Exception:
-            continue
     return None
 
 
@@ -73,7 +72,7 @@ def find_game_win64_directory(
         else:
             target_names.update(n.strip().lower() for n in target_process_names if n.strip())
     else:
-        target_names.update(TARGET_PROCESS_NAMES)
+        target_names.update(get_target_process_names())
 
     # 1. Check running processes via ProcessLike / process_scanner protocol
     proc_dir = _find_win64_from_running_processes(target_names, process_scanner=process_scanner)
@@ -89,7 +88,7 @@ def _update_mods_txt_for_install(mods_txt_path: str) -> None:
     """Non-destructively ensures Expedition33RPC : 1 is configured in mods.txt, preserving other mods."""
     target_mod = "Expedition33RPC"
     if os.path.exists(mods_txt_path):
-        try:
+        with contextlib.suppress(OSError):
             with open(mods_txt_path, encoding="utf-8", errors="ignore") as f:
                 lines = f.readlines()
 
@@ -110,8 +109,6 @@ def _update_mods_txt_for_install(mods_txt_path: str) -> None:
             with open(mods_txt_path, "w", encoding="utf-8") as f:
                 f.writelines(new_lines)
             return
-        except Exception:
-            pass
 
     os.makedirs(os.path.dirname(mods_txt_path), exist_ok=True)
     with open(mods_txt_path, "w", encoding="utf-8") as f:
@@ -123,17 +120,14 @@ def _has_other_active_mods(mods_txt_path: str) -> bool:
     target_mod = "Expedition33RPC"
     if not os.path.exists(mods_txt_path):
         return False
-    try:
-        with open(mods_txt_path, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                parts = line.split(":", 1)
-                name = parts[0].strip()
-                if name.lower() == target_mod.lower():
-                    continue
-                if len(parts) > 1 and parts[1].strip() == "1":
-                    return True
-    except Exception:
-        pass
+    with contextlib.suppress(OSError), open(mods_txt_path, encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            parts = line.split(":", 1)
+            name = parts[0].strip()
+            if name.lower() == target_mod.lower():
+                continue
+            if len(parts) > 1 and parts[1].strip() == "1":
+                return True
     return False
 
 
@@ -143,7 +137,7 @@ def _update_mods_txt_for_uninstall(mods_txt_path: str) -> bool:
     other_mods_active = False
     if not os.path.exists(mods_txt_path):
         return False
-    try:
+    with contextlib.suppress(OSError):
         with open(mods_txt_path, encoding="utf-8", errors="ignore") as f:
             lines = f.readlines()
         new_lines: list[str] = []
@@ -158,8 +152,6 @@ def _update_mods_txt_for_uninstall(mods_txt_path: str) -> bool:
 
         with open(mods_txt_path, "w", encoding="utf-8") as f:
             f.writelines(new_lines)
-    except Exception:
-        pass
     return other_mods_active
 
 
