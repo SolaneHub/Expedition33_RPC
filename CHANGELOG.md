@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.8.4] - 2026-12-17
+
+### Changed
+- Enabled Ruff `ALL` and Pyright `strict` mode in `pyproject.toml`, and aligned `src/`, `tests/`, `tools/`, and `build_exe.py` with the stricter lint and type-checking rules.
+
 ## [v2.8.3] - 2026-12-17
 
 ### Core, Detection & Discord IPC Hardening
