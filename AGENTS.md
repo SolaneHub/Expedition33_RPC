@@ -36,5 +36,5 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
 
 ## 3. Code Conventions
 
-- **Python 3.12+**: PEP 695 `type` aliases, `@override`, built-in generics, `match ... case`.
+- **Python 3.14+**: PEP 695 `type` aliases, `@override`, `ReadOnly`, built-in generics, `match ... case`.
 - **Cross-Platform Primitives**: Route all OS-level calls (`ctypes`, `winreg`, `flock`, `0x7` shared reads) through `core/platform.py`.

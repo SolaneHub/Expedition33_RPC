@@ -7,7 +7,7 @@ name = "expedition33-discord-rpc"
 version = "2.8.4"
 description = "Discord Rich Presence for Clair Obscur: Expedition 33"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 license = { file = "LICENSE" }
 authors = [
     { name = "SolaneHub" }
@@ -19,7 +19,7 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Games/Entertainment",
 ]
 dependencies = [
@@ -46,7 +46,7 @@ expedition33-rpc = "expedition33_rpc:main"
 packages = ["src/expedition33_rpc"]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py314"
 line-length = 100
 src = ["src"]
 extend-include = [".github/scripts/**", "tools/**"]
@@ -108,7 +108,7 @@ exclude = [
     "dist",
     ".venv",
 ]
-pythonVersion = "3.12"
+pythonVersion = "3.14"
 pythonPlatform = "Windows"
 venvPath = "."
 venv = ".venv"
