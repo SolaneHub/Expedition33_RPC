@@ -14,7 +14,7 @@ The application operates as a deterministic, unidirectional data pipeline:
 
 1. **Watcher & Ingestion**: Detects game process (`SandFall-Win64-Shipping.exe` / `SandFall-WinGDK-Shipping.exe`). Reads telemetry file written by the UE4SS Lua mod using non-blocking Win32 shared reads (`0x7`).
 2. **State Engine**: Validates freshness against a strict 5.0s TTL. Resolves raw map and flag tokens against immutable catalog mappings (`assets/game_data.json`), producing an immutable `GameState` snapshot.
-3. **Presentation**: Pure functional mapping from `GameState` to `PresencePayload` DTO according to active localization and anti-spoiler settings. Definitively pruned of all speculative multiplayer fields (`party_id` and `party_size` are permanently eliminated from `PresencePayload` and the Discord IPC wire payload).
+3. **Presentation**: Pure functional mapping from `GameState` to `PresencePayload` DTO according to active localization and anti-spoiler settings.
 4. **Discord IPC & UI**: Dispatches formatted payload to Discord's local named pipe via binary `<II` framing only when dirty. Updates system tray status asynchronously.
 
 ---
@@ -33,7 +33,7 @@ src/expedition33_rpc/
 │   ├── app.py                # Single-instance application bootstrap and clean shutdown
 │   ├── orchestrator.py       # Headless AppOrchestrator, UpdaterProtocol & unified callback lifecycle
 │   ├── platform.py           # OS abstraction: Win32 mutex, flock, CreateFileW 0x7, winreg
-│   ├── presence.py           # Decoupled PresencePayload DTO & build_presence_payload (single-player wire, pruned of multiplayer attributes)
+│   ├── presence.py           # Decoupled PresencePayload DTO & build_presence_payload (single-player wire)
 │   ├── resources.py          # PyInstaller bundle (_MEIPASS) and development path resolution
 │   ├── settings.py           # Persistent JSON user preferences
 │   ├── smoke.py              # Startup validation and sanity verification
@@ -42,7 +42,7 @@ src/expedition33_rpc/
 ├── detection/                # Game telemetry ingestion, detection & normalization
 │   ├── bridge_provider.py    # BridgeStateProvider for non-blocking UE4SS JSON telemetry ingestion
 │   ├── detector.py           # GameDetector & immutable GameState derivation
-│   ├── game_data.py          # SSOT catalog accessors, regexes & Endless Tower matchers
+│   ├── game_data.py          # SSOT catalog accessors (single-copy cache, PEP 562 __getattr__), regexes & O(1) Endless Tower index
 │   ├── language_reader.py    # Game language detection from UE5 config / OS locale
 │   ├── normalization.py      # Pure normalization routines for levels, checkpoints, and bosses
 │   ├── save_reader.py        # Checkpoint resolver & fallback parser for binary UE5 .sav files via mmap
@@ -117,9 +117,9 @@ The application runtime maintains resilient execution across host process faults
    - File reads from the bridge IPC status file via `_read_file_shared_text` and binary `.sav` reads in `SaveFileReader` via `open_file_shared_binary` execute with non-blocking Win32 `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` (flags `0x7`).
    - During temporary file locks, race conditions, or partial writes by the Lua mod, retry iterations in `BridgeStateProvider` proceed immediately across up to 6 non-blocking attempts without blocking sleep delays (`time.sleep` is strictly forbidden in the ingestion hot loop).
    - If telemetry remains unreadable or empty after non-blocking attempts, ingestion yields cleanly to the orchestrator tick, preserving the strict 2.0s polling cadence without jitter.
-5. **Frame Dirty-Checking & Speculative Field Pruning**:
+5. **Frame Dirty-Checking & Idle-Standby**:
    - Presence payloads are hashed/compared against the previous broadcast frame. Identical states are not re-sent, preventing pipe saturations and Discord rate-limit throttling.
-   - Speculative multiplayer fields (`party_id`, `party_size`) and unused secondary asset fields (`small_image`, `small_text`) are permanently pruned from `PresencePayload` and outbound Discord IPC frames.
+   - When the game is off (`IDLE_PRESENCE_STATE`), `DiscordRPCManager` enters idle-standby with zero pipe-probing, avoiding unnecessary named-pipe/socket connection attempts until a non-idle presence arrives.
 6. **Startup & Telemetry Liveness (`has_received_telemetry` & `is_starting`)**:
    - Upon initial process detection, `has_received_telemetry` is initialized to `False`, and `is_starting` is set to `True` ("Starting... / Loading...").
    - The `is_starting` state is strictly reserved for initial launch before the first telemetry frame arrives; it remains `True` across empty reads until the first actual frame is ingested.
@@ -154,7 +154,8 @@ The application runtime maintains resilient execution across host process faults
      * `AppUpdater` enforces strict `html_url` validation (`validate_release_url`) on GitHub Release metadata before exposing or opening release URLs.
      * Clean shutdown: `AppOrchestrator.stop()` cancels in-flight update requests and joins the worker thread within the cumulative monotonic shutdown deadline.
      * Deterministic testability: In unit and integration test suites, `FakeUpdater(UpdaterProtocol)` simulates all update lifecycle states offline without making external HTTP requests.
-10. **Unified Callback Lifecycle in `AppOrchestrator`**:
+10. **Unified Callback Lifecycle & Constructors**:
+    - `AppOrchestrator` and `GameDetector` expose unified constructors with direct keyword/dependency injection (no `Config`/`Deps` bundle wrappers).
     - `AppOrchestrator` acts as the single central hub dispatching state updates across the headless core, system tray, and tests:
       * Unified observer registration via `subscribe_state_change(callback)` / `subscribe_update_available(callback)` returning an idempotent unsubscribe closure `unsubscribe() -> None`, alongside constructor hooks (`on_state_change`, `on_update_available`).
       * Thread-safe subscriber registration guarded by reentrant synchronization locks (`_subscribers_lock`), eliminating race conditions during dynamic listener attachment/detachment.
@@ -267,7 +268,7 @@ To guarantee instantaneous developer iteration alongside absolute CI stability, 
 | :--- | :--- | :--- | :---: | :--- |
 | **Tier 1: Fast Track** | `fast` (`unit`) | Ruff lint/format, Pyright, and pure in-memory unit tests (`unit < 2.0s`); no filesystem I/O, no time delays, zero system calls. | **< 5.0s** | `uv run python tools/run_matrix.py --tier fast` |
 | **Tier 2: PR Gate** | `pr` (`integration`) | `fast` + integration tests (`integration < 5.0s`) + `tools/build_bridge_zip.py --check`. | **< 8.0s** | `uv run python tools/run_matrix.py --tier pr` |
-| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram tests + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
+| **Tier 3: Release Gate** | `release` (`ci`) | `pr` + CI AST/schema/diagram/Lua syntax tests + `verify_game_data.py` + `--smoke-test`. | **< 15.0s** | `uv run python tools/run_matrix.py --tier release` |
 | **Tier 4: Soak (Opt-in)** | `soak` | Long-running soak tests and `tests/detection/test_save_reader_dormancy.py`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
 This enables sub-second, 100% deterministic end-to-end integration test execution across macOS and Windows in CI without requiring the game or Discord to be installed.
