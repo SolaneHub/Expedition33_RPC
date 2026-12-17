@@ -12,8 +12,8 @@ body:
     id: version
     attributes:
       label: Application Version
-      description: What version of Expedition33_RPC are you running? (e.g. v2.9.0)
-      placeholder: v2.9.0
+      description: What version of Expedition33_RPC are you running? (e.g. v2.9.1)
+      placeholder: v2.9.1
     validations:
       required: true
 
