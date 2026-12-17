@@ -40,6 +40,16 @@ def test_bridge_main_lua_matches_zip_and_structure() -> None:
 
 
 @pytest.mark.ci
+def test_bridge_main_lua_tick_lifecycle() -> None:
+    """CI runtime check: main.lua LoopAsync tick lifecycle emits valid BridgeStateProvider payloads."""
+    inspector = BridgeContractInspector(DEFAULT_ZIP_PATH)
+    lua_content = DEFAULT_LUA_PATH.read_text(encoding="utf-8")
+
+    ok_lifecycle, lifecycle_errors = inspector.verify_lua_tick_lifecycle(lua_content)
+    assert ok_lifecycle, f"Lua tick lifecycle errors: {lifecycle_errors}"
+
+
+@pytest.mark.ci
 def test_bridge_zip_pinned_ue4ss_sha256_manifest() -> None:
     """Fast CI check: all preserved UE4SS entries in bridge.zip match the pinned SHA-256 manifest."""
     assert set(PINNED_PRESERVED_SHA256) == set(PRESERVED_ENTRIES)

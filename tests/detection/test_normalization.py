@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from expedition33_rpc.detection.game_data import ENDLESS_TOWER_TRIALS
+from expedition33_rpc.detection.game_data import get_endless_tower_trials
 from expedition33_rpc.detection.normalization import (
     format_checkpoint_tag,
     format_enemy_name,
@@ -43,7 +43,7 @@ def test_resolve_tower_trial_substring_collision() -> None:
 
 @pytest.mark.unit
 def test_resolve_tower_trial_all_trials() -> None:
-    for stage, boss, groups in ENDLESS_TOWER_TRIALS:
+    for stage, boss, groups in get_endless_tower_trials():
         names = [min(group, key=len) for group in groups]
         # Structured list in any permutation
         for shift in range(len(names)):
@@ -107,8 +107,6 @@ def test_lazy_loading_game_data_zero_io_on_import(monkeypatch: pytest.MonkeyPatc
     # Clear cached game_data snapshot if any
     game_data.clear_game_data_cache()
     normalization.get_main_menu_displays.cache_clear()
-    for attr in game_data.LAZY_ATTRIBUTES:
-        game_data.__dict__.pop(attr, None)
 
     load_called = False
     original_load = vars(game_data)["_load_game_data"]

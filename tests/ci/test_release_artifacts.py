@@ -125,3 +125,33 @@ def test_build_release_notes_with_checksums_and_virustotal(tmp_path: Path) -> No
     assert "### VirusTotal Analysis Reports" in notes
     assert "- **Expedition33_RPC.exe**: [VirusTotal Report (0/70)](https://vt.example/1)" in notes
     assert "- **bridge.zip**: [VirusTotal Report](https://vt.example/2)" in notes
+
+
+def test_release_notes_fails_on_version_mismatch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """release-notes exits non-zero when tag version does not match _version.py."""
+    mod = _load_release_artifacts()
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text("## [2.9.1] - 2026-01-01\n- Notes\n", encoding="utf-8")
+    version_py = tmp_path / "_version.py"
+    version_py.write_text('__version__ = "2.9.0"\n', encoding="utf-8")
+    output = tmp_path / "RELEASE_NOTES.md"
+
+    rc = mod.main(
+        [
+            "release-notes",
+            "--input-tag",
+            "v2.9.1",
+            "--changelog",
+            str(changelog),
+            "--version-file",
+            str(version_py),
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert rc != 0
+    assert not output.exists()
+    assert "does not match" in capsys.readouterr().err

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,18 @@ from tools.run_matrix import (
 )
 
 
+def _patch_run_tier(
+    monkeypatch: pytest.MonkeyPatch,
+    steps: list[MatrixStep],
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    def _fake_steps(_tier: str) -> list[MatrixStep]:
+        return steps
+
+    monkeypatch.setattr(run_matrix, "get_steps_for_tier", _fake_steps)
+    monkeypatch.setattr(subprocess, "run", runner)
+
+
 @pytest.mark.unit
 def test_parse_args_valid_and_invalid_tiers() -> None:
     for tier in ("fast", "pr", "release", "soak"):
@@ -27,9 +40,7 @@ def test_parse_args_valid_and_invalid_tiers() -> None:
         assert ns.tier == tier
         assert ns.strict_sla is False
 
-    ns_strict = parse_args(["--tier", "fast", "--strict-sla"])
-    assert ns_strict.strict_sla is True
-
+    assert parse_args(["--tier", "fast", "--strict-sla"]).strict_sla is True
     with pytest.raises(SystemExit):
         parse_args(["--tier", "unknown"])
 
@@ -95,46 +106,54 @@ def test_resolve_tool_command_venv(
 
 
 @pytest.mark.unit
-def test_resolve_tool_command_fallbacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("which_result", "extra_args", "expected"),
+    [
+        ("/usr/local/bin/pyright", (), ["/usr/local/bin/pyright"]),
+        (None, ("--strict",), ["uv", "run", "pyright", "--strict"]),
+    ],
+)
+def test_resolve_tool_command_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    which_result: str | None,
+    extra_args: tuple[str, ...],
+    expected: list[str],
+) -> None:
     fake_python = tmp_path / "bin" / "python"
     fake_python.parent.mkdir()
     fake_python.write_text("", encoding="utf-8")
     monkeypatch.setattr(sys, "executable", str(fake_python))
 
-    def fake_which_found(_name: str) -> str:
-        return "/usr/local/bin/pyright"
+    def _fake_which(_name: str) -> str | None:
+        return which_result
 
-    monkeypatch.setattr(shutil, "which", fake_which_found)
-    assert resolve_tool_command("pyright") == ["/usr/local/bin/pyright"]
-
-    def fake_which_missing(_name: str) -> None:
-        return None
-
-    monkeypatch.setattr(shutil, "which", fake_which_missing)
-    assert resolve_tool_command("pyright", "--strict") == ["uv", "run", "pyright", "--strict"]
+    monkeypatch.setattr(shutil, "which", _fake_which)
+    assert resolve_tool_command("pyright", *extra_args) == expected
 
 
 @pytest.mark.unit
-def test_run_tier_strict_sla_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
-    step = MatrixStep("Dummy Step", ["python", "--version"])
-
-    def fake_steps_single(_tier: str) -> list[MatrixStep]:
-        return [step]
-
-    monkeypatch.setattr(run_matrix, "get_steps_for_tier", fake_steps_single)
-
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+@pytest.mark.parametrize(
+    ("ticks", "expected_rc"),
+    [
+        ([0.0, 1.0, 1.5, 6.0], 1),
+        ([0.0, 1.0, 1.5, 2.0], 0),
+    ],
+)
+def test_run_tier_strict_sla_enforced(
+    monkeypatch: pytest.MonkeyPatch, ticks: list[float], expected_rc: int
+) -> None:
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    breach_ticks = iter([0.0, 1.0, 1.5, 6.0])
-    monkeypatch.setattr(time, "monotonic", lambda: next(breach_ticks))
-    assert run_tier("fast", strict_sla=True) == 1
-
-    ok_ticks = iter([0.0, 1.0, 1.5, 2.0])
-    monkeypatch.setattr(time, "monotonic", lambda: next(ok_ticks))
-    assert run_tier("fast", strict_sla=True) == 0
+    _patch_run_tier(
+        monkeypatch,
+        [MatrixStep("Dummy Step", ["python", "--version"])],
+        _fake_run,
+    )
+    tick_iter = iter(ticks)
+    monkeypatch.setattr(time, "monotonic", lambda: next(tick_iter))
+    assert run_tier("fast", strict_sla=True) == expected_rc
 
 
 @pytest.mark.unit
@@ -156,14 +175,8 @@ def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
             return subprocess.CompletedProcess(args=cmd, returncode=3, stdout="out-c\n", stderr="")
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="out-a\n", stderr="")
 
-    def fake_steps_many(_tier: str) -> list[MatrixStep]:
-        return steps
-
-    monkeypatch.setattr(run_matrix, "get_steps_for_tier", fake_steps_many)
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    rc = run_tier("fast", strict_sla=False)
-    assert rc == 2
+    _patch_run_tier(monkeypatch, steps, fake_run)
+    assert run_tier("fast", strict_sla=False) == 2
     captured = capsys.readouterr()
     assert (
         captured.out.index("Step A") < captured.out.index("Step B") < captured.out.index("Step C")

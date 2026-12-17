@@ -13,7 +13,7 @@ import pytest
 from tests.harness import FakeProcess
 
 from expedition33_rpc.core.app import main
-from expedition33_rpc.core.platform import is_already_running
+from expedition33_rpc.core.platform import SingleInstanceLock
 
 pytestmark = pytest.mark.integration
 
@@ -27,10 +27,9 @@ def test_single_instance_windows_mutex_subprocess() -> None:
 
     with (
         patch("sys.platform", "win32"),
-        patch("expedition33_rpc.core.app.is_already_running", return_value=True),
         pytest.raises(SystemExit) as exc_info,
     ):
-        main()
+        main(is_running_check=lambda: True)
     assert exc_info.value.code == 0
 
     proc2_sim = FakeProcess(pid=1002, name="expedition33_rpc", returncode=0)
@@ -49,8 +48,9 @@ def test_single_instance_windows_mutex_subprocess() -> None:
 
         holder_script = (
             "import time, sys\n"
-            "from expedition33_rpc.core.platform import is_already_running\n"
-            "assert is_already_running() is False\n"
+            "from expedition33_rpc.core.platform import SingleInstanceLock\n"
+            "lock = SingleInstanceLock()\n"
+            "assert lock.acquire() is True\n"
             "print('ACQUIRED', flush=True)\n"
             "time.sleep(10.0)\n"
         )
@@ -99,7 +99,7 @@ def test_posix_file_lock_subprocess_concurrency(tmp_path: Path) -> None:
         patch.dict(sys.modules, {"fcntl": mock_fcntl}),
         patch("sys.platform", "linux"),
     ):
-        locked = not is_already_running(lock_path=lock_file)
+        locked = SingleInstanceLock(lock_path=lock_file).acquire()
         assert locked is False
         exit_code = 0 if not locked else 1
         proc2_sim = FakeProcess(pid=2002, name="python", returncode=exit_code)
@@ -117,9 +117,10 @@ def test_posix_file_lock_subprocess_concurrency(tmp_path: Path) -> None:
         holder_script = (
             "import time, sys\n"
             "from pathlib import Path\n"
-            "from expedition33_rpc.core.platform import is_already_running\n"
+            "from expedition33_rpc.core.platform import SingleInstanceLock\n"
             f"lock_path = Path(r'{lock_file}')\n"
-            "locked = not is_already_running(lock_path=lock_path)\n"
+            "lock = SingleInstanceLock(lock_path=lock_path)\n"
+            "locked = lock.acquire()\n"
             "assert locked is True\n"
             "print('LOCKED', flush=True)\n"
             "time.sleep(5.0)\n"
@@ -140,9 +141,9 @@ def test_posix_file_lock_subprocess_concurrency(tmp_path: Path) -> None:
             check_script = (
                 "import sys\n"
                 "from pathlib import Path\n"
-                "from expedition33_rpc.core.platform import is_already_running\n"
+                "from expedition33_rpc.core.platform import SingleInstanceLock\n"
                 f"lock_path = Path(r'{lock_file}')\n"
-                "locked = not is_already_running(lock_path=lock_path)\n"
+                "locked = SingleInstanceLock(lock_path=lock_path).acquire()\n"
                 "sys.exit(0 if not locked else 1)\n"
             )
             proc2 = subprocess.run(
@@ -191,8 +192,9 @@ def test_single_instance_posix_app_subprocess(tmp_path: Path) -> None:
 
         holder_script = (
             "import time, sys\n"
-            "from expedition33_rpc.core.platform import is_already_running\n"
-            "assert is_already_running() is False\n"
+            "from expedition33_rpc.core.platform import SingleInstanceLock\n"
+            "lock = SingleInstanceLock()\n"
+            "assert lock.acquire() is True\n"
             "print('ACQUIRED', flush=True)\n"
             "time.sleep(10.0)\n"
         )

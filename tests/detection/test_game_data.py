@@ -17,7 +17,15 @@ from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.detection.game_data import (
-    get_zone_name_overrides_by_lang,
+    clear_game_data_cache,
+    get_checkpoint_names,
+    get_contextual_checkpoints,
+    get_endless_tower_trials,
+    get_localized_presentation_for_lang,
+    get_main_menu_tokens,
+    get_target_process_names,
+    get_tower_stages,
+    get_zone_name_overrides,
 )
 from expedition33_rpc.detection.normalization import format_checkpoint_tag
 
@@ -280,35 +288,37 @@ def test_detector_resolves_structured_bridge_payload_end_to_end(tmp_path: Path) 
 
 
 def test_native_game_data_structures_at_module_load() -> None:
-    """Verifies that catalog constants are loaded as native/immutable types at module load."""
-    from expedition33_rpc.detection.game_data import (
-        CHECKPOINT_NAMES_BY_LANG,
-        CONTEXTUAL_CHECKPOINTS,
-        ENDLESS_TOWER_TRIALS,
-        MAIN_MENU_TOKENS,
-        TARGET_PROCESS_NAMES,
-        ZONE_NAME_OVERRIDES_BY_LANG,
-        get_game_data,
-    )
+    """Verifies that catalog getters return native/immutable types and legacy attributes are absent."""
+    from collections.abc import Mapping
+
+    from expedition33_rpc.detection.game_data import get_game_data
 
     data = get_game_data()
     assert isinstance(data, dict)
-    assert isinstance(TARGET_PROCESS_NAMES, tuple)
-    assert "sandfall-win64-shipping.exe" in TARGET_PROCESS_NAMES
-    assert "sandfall-wingdk-shipping.exe" in TARGET_PROCESS_NAMES
-    assert isinstance(MAIN_MENU_TOKENS, frozenset)
-    from collections.abc import Mapping
-
-    assert isinstance(ZONE_NAME_OVERRIDES_BY_LANG, Mapping)
-    assert isinstance(CHECKPOINT_NAMES_BY_LANG, Mapping)
-    assert isinstance(CONTEXTUAL_CHECKPOINTS, tuple)
-    assert isinstance(ENDLESS_TOWER_TRIALS, tuple)
+    target_procs = get_target_process_names()
+    assert isinstance(target_procs, tuple)
+    assert "sandfall-win64-shipping.exe" in target_procs
+    assert "sandfall-wingdk-shipping.exe" in target_procs
+    assert isinstance(get_main_menu_tokens(), frozenset)
+    assert isinstance(get_zone_name_overrides("en-US"), Mapping)
+    assert isinstance(get_checkpoint_names("en-US"), Mapping)
+    assert isinstance(get_contextual_checkpoints(), tuple)
+    assert isinstance(get_endless_tower_trials(), tuple)
 
     import expedition33_rpc.detection.game_data as gd
     import expedition33_rpc.detection.normalization as norm
     from expedition33_rpc import detection
 
     for legacy in (
+        "LAZY_ATTRIBUTES",
+        "TARGET_PROCESS_NAMES",
+        "MAIN_MENU_TOKENS",
+        "ZONE_NAME_OVERRIDES_BY_LANG",
+        "CHECKPOINT_NAMES_BY_LANG",
+        "TOWER_STAGES_BY_LANG",
+        "LOCALIZED_PRESENTATION",
+        "CONTEXTUAL_CHECKPOINTS",
+        "ENDLESS_TOWER_TRIALS",
         "ZONE_NAME_OVERRIDES_EN",
         "ZONE_NAME_OVERRIDES_IT",
         "CHECKPOINT_NAMES_EN",
@@ -323,12 +333,7 @@ def test_native_game_data_structures_at_module_load() -> None:
 
 def test_all_20_languages_schema_and_symmetry(game_data_json: dict[str, Any]) -> None:
     """Verifies that all 20 official languages are populated with strict key symmetry."""
-    from expedition33_rpc.detection.game_data import (
-        ALL_SUPPORTED_LANGUAGES,
-        CHECKPOINT_NAMES_BY_LANG,
-        TOWER_STAGES_BY_LANG,
-        ZONE_NAME_OVERRIDES_BY_LANG,
-    )
+    from expedition33_rpc.detection.game_data import ALL_SUPPORTED_LANGUAGES
 
     assert len(ALL_SUPPORTED_LANGUAGES) == 20
 
@@ -367,10 +372,11 @@ def test_all_20_languages_schema_and_symmetry(game_data_json: dict[str, Any]) ->
             f"Expected 33 tower stages for {lang}, got {len(stages_by_lang[lang])}"
         )
 
-    # Also verify runtime module constants
-    assert len(ZONE_NAME_OVERRIDES_BY_LANG) == 20
-    assert len(CHECKPOINT_NAMES_BY_LANG) == 20
-    assert len(TOWER_STAGES_BY_LANG) == 20
+    # Verify runtime per-language getters for representative languages
+    assert len(get_zone_name_overrides("en-US")) >= 200
+    assert len(get_checkpoint_names("en-US")) == len(master_cp_keys)
+    assert len(get_tower_stages("en-US")) == 33
+    assert len(get_localized_presentation_for_lang("en-US")) > 0
 
 
 def test_normalize_language_code() -> None:
@@ -492,12 +498,10 @@ def test_target_process_names_and_main_menu_tokens_ssot(monkeypatch: pytest.Monk
     # 1. Normal state: values match JSON catalog
     procs = game_data.get_target_process_names()
     assert isinstance(procs, tuple)
-    assert procs == game_data.TARGET_PROCESS_NAMES
     assert "sandfall-win64-shipping.exe" in procs
 
     tokens = game_data.get_main_menu_tokens()
     assert isinstance(tokens, frozenset)
-    assert tokens == game_data.MAIN_MENU_TOKENS
     assert "level_mainmenu" in tokens
 
     # 2. Dynamic customization from catalog dict
@@ -538,14 +542,60 @@ def test_lazy_loading_does_not_read_disk_until_attribute_access() -> None:
 
 def test_game_data_cache_clear_and_immutability() -> None:
     """clear_game_data_cache() invalidates snapshots and keeps mappings immutable."""
-    from expedition33_rpc.detection.game_data import clear_game_data_cache
-
-    overrides_1 = get_zone_name_overrides_by_lang()
+    overrides_1 = get_zone_name_overrides("en-US")
     assert isinstance(overrides_1, MappingProxyType)
     with pytest.raises(TypeError):
-        cast("Any", overrides_1)["en"] = {}
+        cast("Any", overrides_1)["custom"] = "value"
 
     clear_game_data_cache()
-    overrides_2 = get_zone_name_overrides_by_lang()
+    overrides_2 = get_zone_name_overrides("en-US")
     assert overrides_1 is not overrides_2
     assert overrides_1 == overrides_2
+
+
+def test_per_language_lazy_caching_and_memory_footprint() -> None:
+    """Verifies single-language lazy loading, cache clearing, and < 2.5 MiB resident RAM footprint."""
+    import gc
+    import tracemalloc
+
+    from expedition33_rpc.detection import game_data
+
+    clear_game_data_cache()
+    core_cache = vars(game_data)["_get_core_data"]
+    lang_cache = vars(game_data)["_get_language_catalog"]
+    assert core_cache.cache_info().currsize == 0
+    assert lang_cache.cache_info().currsize == 0
+
+    # (a) Requesting a single language materializes only that language (not the other 19)
+    it_zones = get_zone_name_overrides("it")
+    assert len(it_zones) >= 200
+    assert lang_cache.cache_info().currsize == 1
+
+    # (b) clear_game_data_cache() clears both core and per-language caches
+    _ = get_target_process_names()
+    assert core_cache.cache_info().currsize == 1
+    clear_game_data_cache()
+    assert core_cache.cache_info().currsize == 0
+    assert lang_cache.cache_info().currsize == 0
+
+    # (c) Single-language ('en-US') + core resident footprint must be < 2.5 MiB
+    gc.collect()
+    tracemalloc.start()
+    try:
+        _ = get_target_process_names()
+        _ = get_main_menu_tokens()
+        _ = get_contextual_checkpoints()
+        _ = get_endless_tower_trials()
+        _ = get_zone_name_overrides("en-US")
+        _ = get_checkpoint_names("en-US")
+        _ = get_tower_stages("en-US")
+        _ = get_localized_presentation_for_lang("en-US")
+        gc.collect()
+        current_bytes, _peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert lang_cache.cache_info().currsize == 1
+    assert current_bytes < 2.5 * 1024 * 1024, (
+        f"Expected single-language game_data footprint < 2.5 MiB, got {current_bytes / (1024 * 1024):.2f} MiB"
+    )
