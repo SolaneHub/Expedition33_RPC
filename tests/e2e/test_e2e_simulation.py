@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import struct
 import time
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from tests.harness import (
@@ -32,8 +33,11 @@ from expedition33_rpc.ui.tray_app import ExpeditionTrayApp
 pytestmark = pytest.mark.integration
 
 
+type SimulatedDiscordFixture = tuple[DiscordPipeSimulator, DiscordIPCClient, DiscordRPCManager]
+
+
 @pytest.fixture
-def simulated_discord():
+def simulated_discord() -> SimulatedDiscordFixture:
     pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
     ipc_client = DiscordIPCClient(client_id="123456789", transport=pipe)
     rpc_manager = DiscordRPCManager(client=ipc_client)
@@ -43,7 +47,7 @@ def simulated_discord():
 
 
 @pytest.fixture
-def session():
+def session() -> Generator[GameSessionSimulator]:
     with GameSessionSimulator() as sim:
         yield sim
 
@@ -54,7 +58,7 @@ def session():
 
 
 def test_timeline_menu_to_combat_and_return_to_menu(
-    session: GameSessionSimulator, simulated_discord
+    session: GameSessionSimulator, simulated_discord: SimulatedDiscordFixture
 ) -> None:
     """Validates state transitions: Main Menu -> Exploration -> Combat -> Main Menu."""
     pipe, _client, rpc_manager = simulated_discord
@@ -129,7 +133,7 @@ def test_timeline_death_reload_telemetry(session: GameSessionSimulator) -> None:
 
 
 def test_timeline_discord_ipc_disconnect_and_reconnect_during_gameplay(
-    session: GameSessionSimulator, simulated_discord
+    session: GameSessionSimulator, simulated_discord: SimulatedDiscordFixture
 ) -> None:
     """Verifies resilience when Discord IPC disconnects mid-game and later reconnects."""
     pipe, ipc_client, rpc_manager = simulated_discord
@@ -353,7 +357,9 @@ def test_async_concurrent_orchestrator_e2e_simulation(tmp_path: Path) -> None:
             polling_interval=0.05,
         )
 
-        def poll_frames_until(predicate: Any, timeout: float = 3.0) -> dict[str, Any]:
+        def poll_frames_until(
+            predicate: Callable[[dict[str, Any]], bool], timeout: float = 3.0
+        ) -> dict[str, Any]:
             deadline = time.time() + timeout
             while time.time() < deadline:
                 while True:
@@ -371,54 +377,87 @@ def test_async_concurrent_orchestrator_e2e_simulation(tmp_path: Path) -> None:
         assert orchestrator.worker_thread is not None
         assert orchestrator.worker_thread.is_alive()
 
+        worker = orchestrator.worker_thread
         try:
             # 1. Start game and explore
             session.start_game(pid=9999).enter_zone("Level_Main_OldLumiere", checkpoint="Entrance")
-            frame_explore = poll_frames_until(
-                lambda f: (
+
+            def _is_explore_frame(f: dict[str, Any]) -> bool:
+                args_raw = f.get("args")
+                if not isinstance(args_raw, dict):
+                    return False
+                args = cast("dict[str, Any]", args_raw)
+                activity_raw = args.get("activity")
+                if not isinstance(activity_raw, dict):
+                    return False
+                activity = cast("dict[str, Any]", activity_raw)
+                return (
                     f.get("cmd") == "SET_ACTIVITY"
-                    and f.get("args", {}).get("pid") == 9999
-                    and "Old Lumière" in f.get("args", {}).get("activity", {}).get("state", "")
-                    and f.get("args", {}).get("activity", {}).get("details") == "Exploring"
+                    and args.get("pid") == 9999
+                    and "Old Lumière" in str(activity.get("state", ""))
+                    and activity.get("details") == "Exploring"
                 )
-            )
+
+            frame_explore = poll_frames_until(_is_explore_frame)
             assert frame_explore is not None
 
             # 2. Trigger combat concurrently
             session.trigger_combat("Duollistes")
-            frame_combat = poll_frames_until(
-                lambda f: (
+
+            def _is_combat_frame(f: dict[str, Any]) -> bool:
+                args_raw = f.get("args")
+                if not isinstance(args_raw, dict):
+                    return False
+                args = cast("dict[str, Any]", args_raw)
+                activity_raw = args.get("activity")
+                if not isinstance(activity_raw, dict):
+                    return False
+                activity = cast("dict[str, Any]", activity_raw)
+                return (
                     f.get("cmd") == "SET_ACTIVITY"
-                    and f.get("args", {}).get("activity", {}).get("details")
-                    == "Fighting: Duollistes"
+                    and activity.get("details") == "Fighting: Duollistes"
                 )
-            )
+
+            frame_combat = poll_frames_until(_is_combat_frame)
             assert frame_combat is not None
 
             # 3. Leave combat concurrently
             session.leave_combat(checkpoint="Manor Gardens")
-            frame_peace = poll_frames_until(
-                lambda f: (
+
+            def _is_peace_frame(f: dict[str, Any]) -> bool:
+                args_raw = f.get("args")
+                if not isinstance(args_raw, dict):
+                    return False
+                args = cast("dict[str, Any]", args_raw)
+                activity_raw = args.get("activity")
+                if not isinstance(activity_raw, dict):
+                    return False
+                activity = cast("dict[str, Any]", activity_raw)
+                return (
                     f.get("cmd") == "SET_ACTIVITY"
-                    and f.get("args", {}).get("activity", {}).get("details") == "Exploring"
-                    and "Manor Gardens" in f.get("args", {}).get("activity", {}).get("state", "")
+                    and activity.get("details") == "Exploring"
+                    and "Manor Gardens" in str(activity.get("state", ""))
                 )
-            )
+
+            frame_peace = poll_frames_until(_is_peace_frame)
             assert frame_peace is not None
 
             # 4. Stop game concurrently
             session.stop_game()
-            frame_stop = poll_frames_until(
-                lambda f: (
-                    f.get("cmd") == "SET_ACTIVITY" and f.get("args", {}).get("activity") is None
-                )
-            )
+
+            def _is_stop_frame(f: dict[str, Any]) -> bool:
+                args_raw = f.get("args")
+                if not isinstance(args_raw, dict):
+                    return False
+                args = cast("dict[str, Any]", args_raw)
+                return f.get("cmd") == "SET_ACTIVITY" and args.get("activity") is None
+
+            frame_stop = poll_frames_until(_is_stop_frame)
             assert frame_stop is not None
         finally:
             orchestrator.stop()
             assert orchestrator.running is False
-            if orchestrator.worker_thread is not None:
-                assert not orchestrator.worker_thread.is_alive()
+            assert not worker.is_alive()
             assert not rpc_manager.is_connected
 
 

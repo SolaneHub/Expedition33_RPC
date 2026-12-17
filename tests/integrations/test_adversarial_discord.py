@@ -11,7 +11,7 @@ import os
 import struct
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, override
 
 import pytest
 from tests.harness import (
@@ -188,7 +188,7 @@ def test_area2_opcode_validation() -> None:
 @pytest.mark.integration
 def test_area3_payload_exact_byte_count_match_unicode() -> None:
     """Adversarially tests multibyte UTF-8 strings ensuring byte length matches header."""
-    adversarial_payloads = [
+    adversarial_payloads: list[dict[str, Any]] = [
         {"desc": "ASCII basic", "data": {"zone": "Level_Main_OldLumiere"}},
         {"desc": "French accents", "data": {"zone": "Old Lumière", "cp": "François' Cave"}},
         {"desc": "Cyrillic", "data": {"title": "Экспедиция 33", "zone": "Старый Люмьер"}},
@@ -206,7 +206,7 @@ def test_area3_payload_exact_byte_count_match_unicode() -> None:
     ]
 
     for item in adversarial_payloads:
-        payload = item["data"]
+        payload = cast("dict[str, Any]", item["data"])
         encoded = DiscordFrameCodec.encode(OP_FRAME, payload)
 
         header_bytes = encoded[: DiscordFrameCodec.HEADER_SIZE]
@@ -247,14 +247,17 @@ def test_area3_payload_exact_byte_count_match_unicode() -> None:
 class BrokenTransport(IPCTransport):
     """Transport simulator that fails writes and reads immediately."""
 
+    @override
     def read(self, n: int) -> bytes:
         _ = n
         raise OSError("Simulated broken pipe during read")
 
+    @override
     def write(self, data: bytes) -> int:
         _ = data
         raise BrokenPipeError("Simulated broken pipe during write")
 
+    @override
     def close(self) -> None:
         pass
 

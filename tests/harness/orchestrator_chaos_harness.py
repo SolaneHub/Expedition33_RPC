@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Self
 
 from tests.harness.clock_harness import DualClockHarness
 from tests.harness.discord_pipe import MockDiscordServer
@@ -199,8 +199,8 @@ class OrchestratorChaosHarness:
             with contextlib.suppress(Exception):
                 self._temp_dir_obj.cleanup()
 
-    def __enter__(self) -> OrchestratorChaosHarness:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.close()

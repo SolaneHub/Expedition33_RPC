@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 if (
     sys.platform not in ("win32", "darwin")
@@ -136,17 +136,21 @@ class HeadlessTrayHarness:
         """Returns flat list of top-level MenuItems."""
         raw_items: Any = getattr(self.menu, "items", ())
         if isinstance(raw_items, (list, tuple)):
-            return [it for it in raw_items if isinstance(it, MenuItem)]
+            return [
+                it
+                for it in cast("list[Any] | tuple[Any, ...]", raw_items)
+                if isinstance(it, MenuItem)
+            ]
         return []
 
     def get_labels(self) -> list[str]:
         """Returns the current rendered string labels of all menu items."""
-        return [str(item.text) for item in self.items]
+        return [str(getattr(item, "text", "")) for item in self.items]
 
     def find_item_by_label(self, label_substring: str) -> MenuItem | None:
         """Finds the first MenuItem whose resolved text contains the substring."""
         for item in self.items:
-            if label_substring in str(item.text):
+            if label_substring in str(getattr(item, "text", "")):
                 return item
         return None
 

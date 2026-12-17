@@ -349,15 +349,11 @@ def test_anti_busy_spin_no_sleep_zero() -> None:
                 func = node.func
                 is_sleep = False
                 if (
-                    (
-                        isinstance(func, ast.Attribute)
-                        and func.attr == "sleep"
-                        and isinstance(func.value, ast.Name)
-                        and func.value.id == "time"
-                    )
-                    or isinstance(func, ast.Name)
-                    and func.id == "sleep"
-                ):
+                    isinstance(func, ast.Attribute)
+                    and func.attr == "sleep"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "time"
+                ) or (isinstance(func, ast.Name) and func.id == "sleep"):
                     is_sleep = True
 
                 if is_sleep and node.args:

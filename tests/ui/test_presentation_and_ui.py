@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import threading
+from collections.abc import Generator
 from pathlib import Path
+from typing import override
 
 import pytest
 from tests.harness import (
@@ -406,8 +408,13 @@ def test_menu_lifecycle_substates_presentation_en_and_it() -> None:
 # ---------------------------------------------------------------------------
 
 
+type TrayTestAppFixture = tuple[
+    ExpeditionTrayApp, GameSessionSimulator, DiscordPipeSimulator, FakeTrayIcon
+]
+
+
 @pytest.fixture
-def tray_test_app(tmp_path: Path):
+def tray_test_app(tmp_path: Path) -> Generator[TrayTestAppFixture]:
     settings_file = tmp_path / "settings.json"
     settings_svc = SettingsService(path=settings_file)
     clock = DualClockHarness()
@@ -439,7 +446,7 @@ def tray_test_app(tmp_path: Path):
         session.cleanup()
 
 
-def test_step_update_reads_state_and_calls_rpc(tray_test_app) -> None:
+def test_step_update_reads_state_and_calls_rpc(tray_test_app: TrayTestAppFixture) -> None:
     app, session, pipe, fake_icon = tray_test_app
     session.start_game(pid=9999).enter_zone("Level_Main_OldLumiere")
 
@@ -462,7 +469,9 @@ def test_step_update_reads_state_and_calls_rpc(tray_test_app) -> None:
     assert result.zone_name in fake_icon.title
 
 
-def test_step_update_state_changes_and_menu_caching(tray_test_app) -> None:
+def test_step_update_state_changes_and_menu_caching(
+    tray_test_app: TrayTestAppFixture,
+) -> None:
     app, session, _pipe, fake_icon = tray_test_app
 
     # Tick 1: Exploring Old Lumiere
@@ -687,7 +696,7 @@ def test_tray_app_on_orchestrator_state_change_suppresses_various_exceptions(
         )
     )
     orchestrator = AppOrchestrator(
-        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        detector=GameDetector(bridge_provider=None, process_scanner=list),
         rpc_manager=rpc_manager,
         bridge_installer=FakeBridgeInstaller(),
         startup_service=FakeStartupService(),
@@ -731,7 +740,7 @@ def test_tray_app_handles_none_icon_gracefully(tmp_path: Path) -> None:
         )
     )
     orchestrator = AppOrchestrator(
-        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        detector=GameDetector(bridge_provider=None, process_scanner=list),
         rpc_manager=rpc_manager,
         bridge_installer=FakeBridgeInstaller(),
         startup_service=FakeStartupService(),
@@ -751,6 +760,7 @@ def test_tray_app_handles_none_icon_gracefully(tmp_path: Path) -> None:
 
 def test_tray_menu_state_refreshes_on_subsystem_changes_outside_menu_lock(tmp_path: Path) -> None:
     """Verifies menu_state refreshes on bridge/startup/updater changes under identical GameState,
+
     and that _menu_lock is NEVER held while querying orchestrator subsystems.
     """
 
@@ -762,6 +772,7 @@ def test_tray_menu_state_refreshes_on_subsystem_changes_outside_menu_lock(tmp_pa
             self.probe_entered = threading.Event()
             self.release_probe = threading.Event()
 
+        @override
         def is_startup_enabled(self) -> bool:
             if self.gate_active and not self.gated_once:
                 self.gated_once = True
@@ -779,7 +790,7 @@ def test_tray_menu_state_refreshes_on_subsystem_changes_outside_menu_lock(tmp_pa
         )
     )
     orchestrator = AppOrchestrator(
-        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        detector=GameDetector(bridge_provider=None, process_scanner=list),
         rpc_manager=rpc_manager,
         bridge_installer=bridge,
         startup_service=startup,
@@ -926,6 +937,7 @@ def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
     probe_count_lock = threading.Lock()
 
     class GatedStartupService(FakeStartupService):
+        @override
         def is_startup_enabled(self) -> bool:
             nonlocal probe_call_count
             with probe_count_lock:
@@ -946,7 +958,7 @@ def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
         )
     )
     orchestrator = AppOrchestrator(
-        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        detector=GameDetector(bridge_provider=None, process_scanner=list),
         rpc_manager=rpc_manager,
         bridge_installer=bridge,
         startup_service=startup,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from typing import Any, Self
+from typing import Self
 
 
 class FakeProcess:
@@ -61,6 +61,12 @@ class FakeProcess:
     def set_create_time(self, val: float) -> None:
         self._create_time = val
 
+    def set_pid(self, val: int) -> None:
+        self._pid = val
+
+    def set_running(self, running: bool) -> None:
+        self._is_running = running
+
     def poll(self) -> int | None:
         if not self._is_running:
             self.returncode = self._target_returncode
@@ -84,5 +90,5 @@ class FakeProcess:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.kill()

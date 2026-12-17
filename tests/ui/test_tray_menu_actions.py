@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 from unittest.mock import patch
 
 import pytest
@@ -30,9 +30,17 @@ from expedition33_rpc.integrations.discord_rpc import DiscordIPCClient, DiscordR
 from expedition33_rpc.integrations.updater import UpdateState
 from expedition33_rpc.ui.tray_app import ExpeditionTrayApp
 
+type TrayFixture = tuple[
+    ExpeditionTrayApp,
+    AppOrchestrator,
+    HeadlessTrayHarness,
+    FakeTrayIcon,
+    list[str | None],
+]
+
 
 @pytest.fixture
-def tray_fixture(tmp_path: Path):
+def tray_fixture(tmp_path: Path) -> TrayFixture:
     settings_service = SettingsService(tmp_path / "settings.json")
     fake_updater = FakeUpdater(state=UpdateState.IDLE)
     fake_bridge = FakeBridgeInstaller(installed=False)
@@ -73,7 +81,7 @@ def tray_fixture(tmp_path: Path):
 
 
 @pytest.mark.unit
-def test_tray_menu_structure_inspection(tray_fixture) -> None:
+def test_tray_menu_structure_inspection(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, _icon, _selected_folder = tray_fixture
 
     labels = harness.get_labels()
@@ -91,7 +99,7 @@ def test_tray_menu_structure_inspection(tray_fixture) -> None:
 
 @pytest.mark.unit
 def test_tray_menu_action_toggle_anti_spoiler(
-    tray_fixture, capsys: pytest.CaptureFixture[str]
+    tray_fixture: TrayFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _app, orchestrator, harness, icon, _selected_folder = tray_fixture
     assert orchestrator.settings_service.is_anti_spoiler_enabled() is False
@@ -106,7 +114,7 @@ def test_tray_menu_action_toggle_anti_spoiler(
 
 
 @pytest.mark.unit
-def test_tray_menu_action_toggle_bridge(tray_fixture) -> None:
+def test_tray_menu_action_toggle_bridge(tray_fixture: TrayFixture) -> None:
     app, orchestrator, harness, icon, _selected_folder = tray_fixture
     assert orchestrator.is_bridge_installed() is False
 
@@ -117,7 +125,7 @@ def test_tray_menu_action_toggle_bridge(tray_fixture) -> None:
 
 
 @pytest.mark.unit
-def test_tray_menu_action_toggle_startup(tray_fixture) -> None:
+def test_tray_menu_action_toggle_startup(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, icon, _selected_folder = tray_fixture
     assert orchestrator.is_startup_enabled() is False
 
@@ -127,7 +135,7 @@ def test_tray_menu_action_toggle_startup(tray_fixture) -> None:
 
 
 @pytest.mark.unit
-def test_tray_menu_action_update_click(tray_fixture) -> None:
+def test_tray_menu_action_update_click(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, _icon, _selected_folder = tray_fixture
     fake_updater = orchestrator.updater
     assert isinstance(fake_updater, FakeUpdater)
@@ -137,7 +145,7 @@ def test_tray_menu_action_update_click(tray_fixture) -> None:
 
 
 @pytest.mark.unit
-def test_tray_menu_action_exit(tray_fixture) -> None:
+def test_tray_menu_action_exit(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, icon, _selected_folder = tray_fixture
 
     harness.invoke("Exit")
@@ -167,12 +175,16 @@ def test_prompt_folder_selection_cancelled_or_closed_x(tmp_path: Path) -> None:
         selected = app.prompt_folder_selection()
         assert selected is None
 
+    def _fake_sh_get_path(_pidl: Any, buf: Any) -> bool:
+        buf.value = "C:\\Games\\Expedition33"
+        return True
+
     # Test ctypes Shell32 successful selection
     with (
         patch("ctypes.windll.shell32.SHBrowseForFolderW", return_value=1234),
         patch(
             "ctypes.windll.shell32.SHGetPathFromIDListW",
-            side_effect=lambda _pidl, buf: buf.__setattr__("value", "C:\\Games\\Expedition33"),
+            side_effect=_fake_sh_get_path,
         ),
         patch("ctypes.windll.ole32.CoTaskMemFree"),
     ):
@@ -207,6 +219,7 @@ def test_tray_menu_actions_responsiveness_benchmark(tmp_path: Path) -> None:
             super().__init__(installed=False)
             self.is_installed_calls = 0
 
+        @override
         def is_bridge_installed(self, win64_dir: Path | str | None = None) -> bool:
             self.is_installed_calls += 1
             return super().is_bridge_installed(win64_dir)
@@ -326,6 +339,7 @@ def test_tray_app_action_exit_cumulative_monotonic_deadline_deterministic(
     monkeypatch.setattr(threading.Thread, "join", _recording_join)
 
     class _TwoWorkerInstaller(FakeBridgeInstaller):
+        @override
         def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             self.install_call_count += 1
@@ -404,6 +418,7 @@ def test_tray_app_action_exit_cumulative_deadline_real_threads(tmp_path: Path) -
     done_cond = threading.Condition()
 
     class _BlockedTwoWorkerInstaller(FakeBridgeInstaller):
+        @override
         def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             nonlocal done_count
             del win64_dir
@@ -494,6 +509,7 @@ def test_tray_app_toggle_bridge_worker_exception_still_refreshes_menu(
     """Worker exception in toggle_bridge must still log error and trigger icon.update_menu()."""
 
     class ExplodingBridgeInstaller(FakeBridgeInstaller):
+        @override
         def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             raise RuntimeError("Unexpected installer failure")
@@ -539,6 +555,7 @@ def test_tray_app_run_initializes_icon_before_orchestrator_start(tmp_path: Path)
     created_icons: list[FakeTrayIcon] = []
 
     class _StartObservingUpdater(FakeUpdater):
+        @override
         def check_in_background(
             self,
             delay_seconds: float = 0.0,

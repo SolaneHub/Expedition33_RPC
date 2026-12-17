@@ -55,7 +55,7 @@ def test_steam_resolver_vdf_parsing(tmp_path: Path) -> None:
     vdf_file = tmp_path / "libraryfolders.vdf"
     lib1 = tmp_path / "SteamLibrary1"
     lib2 = tmp_path / "SteamLibrary2"
-    vdf_content = f'''"libraryfolders"
+    vdf_content = f""""libraryfolders"
 {{
 \t"0"
 \t{{
@@ -65,7 +65,7 @@ def test_steam_resolver_vdf_parsing(tmp_path: Path) -> None:
 \t{{
 \t\t"path"\t\t"{lib2}"
 \t}}
-}}'''
+}}"""
     vdf_file.write_text(vdf_content, encoding="utf-8")
 
     libs = SteamCompatResolver.parse_libraryfolders_vdf(vdf_file)
@@ -121,7 +121,7 @@ def test_steam_resolver_vdf_parsing_robustness(tmp_path: Path) -> None:
     commented_lib = tmp_path / "commented_lib"
     hash_commented_lib = tmp_path / "hash_commented_lib"
 
-    vdf_content = f'''"libraryfolders"
+    vdf_content = f""""libraryfolders"
 {{
     "0"
     {{
@@ -131,7 +131,7 @@ def test_steam_resolver_vdf_parsing_robustness(tmp_path: Path) -> None:
     "1" {{ "path" "{inline_lib}" }}
     // "path" "{commented_lib}"
     # "path" "{hash_commented_lib}"
-}}'''
+}}"""
     vdf_file.write_text(vdf_content, encoding="utf-8")
 
     libs = SteamCompatResolver.parse_libraryfolders_vdf(vdf_file)

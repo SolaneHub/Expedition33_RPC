@@ -151,6 +151,7 @@ def test_posix_file_lock_subprocess_concurrency(tmp_path: Path) -> None:
                 capture_output=True,
                 text=True,
                 timeout=5.0,
+                check=False,
             )
             assert proc2.returncode == 0
         finally:

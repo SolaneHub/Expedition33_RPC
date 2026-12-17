@@ -7,6 +7,7 @@ import json
 import sys
 import urllib.error
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -232,7 +233,7 @@ def test_rate_limiter_min_interval_property() -> None:
 
 def test_poll_analysis_completed_immediately() -> None:
     limiter = RateLimiter(requests_per_minute=4.0)
-    completed_response = (
+    completed_response: tuple[int, dict[str, Any], dict[str, str]] = (
         200,
         {
             "data": {
@@ -265,12 +266,12 @@ def test_poll_analysis_completed_immediately() -> None:
 def test_poll_analysis_respects_minimum_wait_on_queued() -> None:
     # Rate limiter disabled (min_interval = 0.0); must enforce minimum wait of 5.0s
     limiter = RateLimiter(requests_per_minute=0.0)
-    queued_response = (
+    queued_response: tuple[int, dict[str, Any], dict[str, str]] = (
         200,
         {"data": {"attributes": {"status": "queued"}}},
         {},
     )
-    completed_response = (
+    completed_response: tuple[int, dict[str, Any], dict[str, str]] = (
         200,
         {
             "data": {
@@ -306,12 +307,12 @@ def test_poll_analysis_respects_minimum_wait_on_queued() -> None:
 def test_poll_analysis_respects_rate_limiter_min_interval() -> None:
     # 2 requests/min => min_interval = 30.0s > 5.0s
     limiter = RateLimiter(requests_per_minute=2.0)
-    queued_response = (
+    queued_response: tuple[int, dict[str, Any], dict[str, str]] = (
         200,
         {"data": {"attributes": {"status": "in-progress"}}},
         {},
     )
-    completed_response = (
+    completed_response: tuple[int, dict[str, Any], dict[str, str]] = (
         200,
         {
             "data": {
@@ -346,7 +347,7 @@ def test_poll_analysis_respects_rate_limiter_min_interval() -> None:
 
 def test_poll_analysis_terminates_on_timeout() -> None:
     limiter = RateLimiter(requests_per_minute=0.0)
-    queued_response = (
+    queued_response: tuple[int, dict[str, Any], dict[str, str]] = (
         200,
         {"data": {"attributes": {"status": "queued"}}},
         {},

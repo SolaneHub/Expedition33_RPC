@@ -25,7 +25,7 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture(scope="module")
-def game_data_json() -> dict:
+def game_data_json() -> dict[str, Any]:
     json_path = get_resource_path("game_data.json")
     if not os.path.isfile(json_path):
         candidate = (
@@ -39,28 +39,34 @@ def game_data_json() -> dict:
             json_path = str(candidate)
 
     with open(json_path, encoding="utf-8") as f:
-        return json.load(f)
+        return cast("dict[str, Any]", json.load(f))
 
 
-def test_game_data_schema_and_catalog_integrity(game_data_json: dict) -> None:
+def test_game_data_schema_and_catalog_integrity(game_data_json: dict[str, Any]) -> None:
     """Declarative structural validator verifying complete schema integrity and bilingual symmetry."""
     # 1. Target processes and menu tokens
-    procs = game_data_json.get("target_process_names")
-    assert isinstance(procs, list) and len(procs) >= 2
+    procs_raw = game_data_json.get("target_process_names")
+    assert isinstance(procs_raw, list)
+    procs = cast("list[Any]", procs_raw)
+    assert len(procs) >= 2
     assert all(isinstance(p, str) and p.endswith(".exe") and p == p.lower() for p in procs)
     assert "sandfall-win64-shipping.exe" in procs
     assert "sandfall-wingdk-shipping.exe" in procs
     assert "target_process_name" not in game_data_json
 
-    tokens = game_data_json.get("main_menu_tokens")
-    assert isinstance(tokens, list) and len(tokens) > 0
+    tokens_raw = game_data_json.get("main_menu_tokens")
+    assert isinstance(tokens_raw, list)
+    tokens = cast("list[Any]", tokens_raw)
+    assert len(tokens) > 0
     assert all(isinstance(tok, str) and len(tok) > 0 for tok in tokens)
 
     # 2. Checkpoint dictionary symmetry
-    cp_by_lang_raw = game_data_json.get("checkpoint_names_by_lang", {})
-    en_checkpoints = cp_by_lang_raw.get("en-US", {})
-    it_checkpoints = cp_by_lang_raw.get("it", {})
-    assert isinstance(en_checkpoints, dict) and isinstance(it_checkpoints, dict)
+    cp_by_lang_raw = cast("dict[str, Any]", game_data_json.get("checkpoint_names_by_lang", {}))
+    en_checkpoints_raw = cp_by_lang_raw.get("en-US", {})
+    it_checkpoints_raw = cp_by_lang_raw.get("it", {})
+    assert isinstance(en_checkpoints_raw, dict) and isinstance(it_checkpoints_raw, dict)
+    en_checkpoints = cast("dict[str, Any]", en_checkpoints_raw)
+    it_checkpoints = cast("dict[str, Any]", it_checkpoints_raw)
 
     en_keys = set(en_checkpoints.keys())
     it_keys = set(it_checkpoints.keys())
@@ -76,14 +82,20 @@ def test_game_data_schema_and_catalog_integrity(game_data_json: dict) -> None:
     assert all(isinstance(v, str) and len(v.strip()) > 0 for v in it_checkpoints.values())
 
     # 3. Contextual checkpoint rules
-    rules = game_data_json.get("contextual_checkpoints", [])
-    assert isinstance(rules, list) and len(rules) > 0
+    rules_raw = game_data_json.get("contextual_checkpoints", [])
+    assert isinstance(rules_raw, list)
+    rules = cast("list[Any]", rules_raw)
+    assert len(rules) > 0
     criteria_keys = ("contains", "suffixes", "tag_contains", "zone_required", "zone_exclude")
-    for rule in rules:
-        assert isinstance(rule, dict)
-        assert isinstance(rule.get("en"), str) and len(rule["en"]) > 0
-        assert isinstance(rule.get("it"), str) and len(rule["it"]) > 0
-        assert isinstance(rule.get("zone_keywords"), list) and len(rule["zone_keywords"]) > 0
+    for rule_raw in rules:
+        assert isinstance(rule_raw, dict)
+        rule = cast("dict[str, Any]", rule_raw)
+        en_val = rule.get("en")
+        it_val = rule.get("it")
+        kw_val = rule.get("zone_keywords")
+        assert isinstance(en_val, str) and len(en_val) > 0
+        assert isinstance(it_val, str) and len(it_val) > 0
+        assert isinstance(kw_val, list) and len(cast("list[Any]", kw_val)) > 0
         assert any(k in rule for k in criteria_keys)
 
     # 4. Semantic zone aliases and legacy tables must be purged
@@ -96,27 +108,38 @@ def test_game_data_schema_and_catalog_integrity(game_data_json: dict) -> None:
     assert "checkpoint_names_it" not in game_data_json
 
     # 4b. Localized presentation strings present in SSOT catalog
-    loc_pres = game_data_json.get("localized_presentation", {})
-    assert isinstance(loc_pres, dict) and len(loc_pres) >= 20
+    loc_pres_raw = game_data_json.get("localized_presentation", {})
+    assert isinstance(loc_pres_raw, dict)
+    loc_pres = cast("dict[str, Any]", loc_pres_raw)
+    assert len(loc_pres) >= 20
     assert "en-US" in loc_pres and "it" in loc_pres
 
     # 5. Endless tower trial definitions
-    trials = game_data_json.get("endless_tower_trials", [])
-    assert isinstance(trials, list) and len(trials) > 0
-    for trial in trials:
-        assert isinstance(trial, list) and len(trial) == 3
-        stage_info, boss_name, groups = trial
-        if isinstance(stage_info, list):
+    trials_raw = game_data_json.get("endless_tower_trials", [])
+    assert isinstance(trials_raw, list)
+    trials = cast("list[Any]", trials_raw)
+    assert len(trials) > 0
+    for trial_raw in trials:
+        assert isinstance(trial_raw, list)
+        trial = cast("list[Any]", trial_raw)
+        assert len(trial) == 3
+        stage_info_raw, boss_name, groups_raw = trial
+        if isinstance(stage_info_raw, list):
+            stage_info = cast("list[Any]", stage_info_raw)
             assert len(stage_info) == 2 and all(isinstance(x, int) and x >= 1 for x in stage_info)
         else:
-            assert isinstance(stage_info, str) and len(stage_info) > 0
+            assert isinstance(stage_info_raw, str) and len(stage_info_raw) > 0
 
         if boss_name is not None:
             assert isinstance(boss_name, str) and len(boss_name) > 0
 
-        assert isinstance(groups, list) and len(groups) > 0
-        for g in groups:
-            assert isinstance(g, list) and len(g) > 0
+        assert isinstance(groups_raw, list)
+        groups = cast("list[Any]", groups_raw)
+        assert len(groups) > 0
+        for g_raw in groups:
+            assert isinstance(g_raw, list)
+            g = cast("list[Any]", g_raw)
+            assert len(g) > 0
             for variant in g:
                 assert isinstance(variant, str) and len(variant) > 0
                 re.compile(re.escape(variant))
@@ -281,9 +304,9 @@ def test_native_game_data_structures_at_module_load() -> None:
     assert isinstance(CONTEXTUAL_CHECKPOINTS, tuple)
     assert isinstance(ENDLESS_TOWER_TRIALS, tuple)
 
-    import expedition33_rpc.detection as detection
     import expedition33_rpc.detection.game_data as gd
     import expedition33_rpc.detection.normalization as norm
+    from expedition33_rpc import detection
 
     for legacy in (
         "ZONE_NAME_OVERRIDES_EN",
@@ -298,7 +321,7 @@ def test_native_game_data_structures_at_module_load() -> None:
         assert not hasattr(norm, legacy_map), f"{legacy_map} should not be in normalization"
 
 
-def test_all_20_languages_schema_and_symmetry(game_data_json: dict) -> None:
+def test_all_20_languages_schema_and_symmetry(game_data_json: dict[str, Any]) -> None:
     """Verifies that all 20 official languages are populated with strict key symmetry."""
     from expedition33_rpc.detection.game_data import (
         ALL_SUPPORTED_LANGUAGES,
@@ -309,13 +332,17 @@ def test_all_20_languages_schema_and_symmetry(game_data_json: dict) -> None:
 
     assert len(ALL_SUPPORTED_LANGUAGES) == 20
 
-    zone_by_lang = game_data_json.get("zone_name_overrides_by_lang", {})
-    cp_by_lang = game_data_json.get("checkpoint_names_by_lang", {})
-    stages_by_lang = game_data_json.get("tower_stages_by_lang", {})
+    zone_by_lang_raw = game_data_json.get("zone_name_overrides_by_lang", {})
+    cp_by_lang_raw = game_data_json.get("checkpoint_names_by_lang", {})
+    stages_by_lang_raw = game_data_json.get("tower_stages_by_lang", {})
 
-    assert isinstance(zone_by_lang, dict)
-    assert isinstance(cp_by_lang, dict)
-    assert isinstance(stages_by_lang, dict)
+    assert isinstance(zone_by_lang_raw, dict)
+    assert isinstance(cp_by_lang_raw, dict)
+    assert isinstance(stages_by_lang_raw, dict)
+
+    zone_by_lang = cast("dict[str, dict[str, str]]", zone_by_lang_raw)
+    cp_by_lang = cast("dict[str, dict[str, str]]", cp_by_lang_raw)
+    stages_by_lang = cast("dict[str, dict[str, str]]", stages_by_lang_raw)
 
     master_cp_keys = set(cp_by_lang["en-US"].keys())
 
@@ -516,7 +543,7 @@ def test_game_data_cache_clear_and_immutability() -> None:
     overrides_1 = get_zone_name_overrides_by_lang()
     assert isinstance(overrides_1, MappingProxyType)
     with pytest.raises(TypeError):
-        cast(Any, overrides_1)["en"] = {}
+        cast("Any", overrides_1)["en"] = {}
 
     clear_game_data_cache()
     overrides_2 = get_zone_name_overrides_by_lang()

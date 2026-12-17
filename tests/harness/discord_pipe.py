@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Self, override
 
 from expedition33_rpc.integrations.discord_rpc import (
     OP_FRAME,
@@ -108,6 +108,7 @@ class DiscordPipeSimulator:
                     op, _ = self._validate_frame_header(data[: DiscordFrameCodec.HEADER_SIZE])
                     if op == OP_HANDSHAKE:
                         is_handshake = True
+                resp_payload: dict[str, Any]
                 if is_handshake:
                     resp_payload = {"cmd": "DISPATCH", "evt": "READY", "data": {}}
                 else:
@@ -230,12 +231,11 @@ class DiscordFaultInjector(DiscordPipeSimulator):
         self.write_hook = write_hook
 
     def _raise_fault(self, fault: type[Exception] | Exception) -> None:
-        if isinstance(fault, type) and issubclass(fault, BaseException):
+        if isinstance(fault, type):
             raise fault()
-        if isinstance(fault, BaseException):
-            raise fault
-        raise RuntimeError(str(fault))
+        raise fault
 
+    @override
     def write(self, data: bytes) -> int:
         if self.fail_write_with is not None:
             self._raise_fault(self.fail_write_with)
@@ -248,6 +248,7 @@ class DiscordFaultInjector(DiscordPipeSimulator):
 
         return super().write(data)
 
+    @override
     def read(self, n: int = -1) -> bytes:
         if self.fail_read_with is not None:
             self._raise_fault(self.fail_read_with)
@@ -267,10 +268,10 @@ class DiscordFaultInjector(DiscordPipeSimulator):
 
 
 class MockDiscordServer:
-    """Cross-platform loopback IPC server mimicking the Discord Rich Presence daemon.
+    r"""Cross-platform loopback IPC server mimicking the Discord Rich Presence daemon.
 
     Runs in a background thread and serves Discord IPC clients using:
-    - Named pipes on Windows (`\\\\.\\pipe\\...`)
+    - Named pipes on Windows (`\\.\pipe\...`)
     - Unix domain sockets on Linux and macOS
     """
 
@@ -305,11 +306,11 @@ class MockDiscordServer:
             unique_id = uuid.uuid4().hex[:12]
             self.pipe_path = os.path.join(self._temp_dir.name, f"discord-ipc-{unique_id}")
 
-    def __enter__(self) -> MockDiscordServer:
+    def __enter__(self) -> Self:
         self.start()
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.stop()
 
     def start(self, timeout: float = 5.0) -> None:
@@ -337,10 +338,9 @@ class MockDiscordServer:
             if self._current_handle is not None:
                 with contextlib.suppress(Exception), open(self.pipe_path, "r+b", buffering=0):
                     pass
-        else:
-            if self._server_sock is not None:
-                with contextlib.suppress(Exception):
-                    self._server_sock.close()
+        elif self._server_sock is not None:
+            with contextlib.suppress(Exception):
+                self._server_sock.close()
 
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=3.0)
@@ -392,7 +392,7 @@ class MockDiscordServer:
                     },
                 },
             )
-        elif opcode == OP_FRAME:
+        if opcode == OP_FRAME:
             cmd = payload.get("cmd", "")
             if cmd == "SET_ACTIVITY":
                 return (

@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
@@ -119,6 +119,7 @@ class BridgeContractInspector:
 
         # Test ingestion with BridgeStateProvider test double / provider
         class InlineBridgeProvider(BridgeStateProvider):
+            @override
             def read_bridge_status(self) -> dict[str, Any] | None:
                 return payload
 
@@ -371,6 +372,7 @@ assert(string.find(json_nil_trial, '"tower_trial": null'), 'Expected null tower_
         errors: list[str] = []
 
         class InlineBridgeProvider(BridgeStateProvider):
+            @override
             def read_bridge_status(self) -> dict[str, Any] | None:
                 return parsed
 

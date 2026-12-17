@@ -9,7 +9,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Generator
-from typing import Any
+from typing import Any, override
 from unittest.mock import patch
 
 import pytest
@@ -61,6 +61,7 @@ class MockReleaseHTTPHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(self.response_body)
 
+    @override
     def log_message(self, format: str, *args: Any) -> None:
         # Suppress server access log messages from polluting test output
         pass
@@ -317,6 +318,7 @@ def test_updater_concurrent_check_in_background_guards_thread_spawning() -> None
     http_entered = threading.Event()
 
     class _BlockingSignalingOpener(FakeHttpOpener):
+        @override
         def __call__(self, req: Any, timeout: float | None = None) -> FakeHttpResponse:
             http_entered.set()
             return super().__call__(req, timeout=timeout)
@@ -784,6 +786,7 @@ def test_in_flight_cancel_with_success_response_never_invokes_callback_or_mutate
     http_entered = threading.Event()
 
     class _SignalingHttpOpener(FakeHttpOpener):
+        @override
         def __call__(self, req: Any, timeout: float | None = None) -> FakeHttpResponse:
             http_entered.set()
             return super().__call__(req, timeout=timeout)
@@ -846,6 +849,7 @@ def test_in_flight_cancel_with_error_response_never_invokes_callback_or_mutates_
     http_entered = threading.Event()
 
     class _SignalingErrorOpener(FakeHttpOpener):
+        @override
         def __call__(self, req: Any, timeout: float | None = None) -> FakeHttpResponse:
             http_entered.set()
             return super().__call__(req, timeout=timeout)
@@ -958,6 +962,7 @@ def test_concurrent_check_cancel_join_race_no_thread_leaks() -> None:
         entered = threading.Event()
 
         class _BarrierHttpOpener(FakeHttpOpener):
+            @override
             def __call__(
                 self, req: Any, timeout: float | None = None, sig: threading.Event = entered
             ) -> FakeHttpResponse:
@@ -1023,6 +1028,7 @@ def test_cancelled_delayed_check_isolated_from_subsequent_background_check() -> 
     created_events: list[threading.Event] = []
 
     class _DelayedFirstWaitEvent(real_event_cls):
+        @override
         def wait(self, timeout: float | None = None) -> bool:
             if timeout is not None and timeout > 1.0:
                 gen1_wait_entered.set()
@@ -1084,6 +1090,7 @@ def test_cancelled_in_flight_http_check_never_clobbers_newer_check() -> None:
     allow_gen2_http = threading.Event()
 
     class _TwoPhaseOpener(FakeHttpOpener):
+        @override
         def __call__(self, req: Any, timeout: float | None = None) -> FakeHttpResponse:
             self.calls.append((req, timeout))
             call_num = len(self.calls)
@@ -1128,6 +1135,7 @@ def test_join_waits_for_earlier_slow_worker_after_newer_check_completes() -> Non
     gen2_done = threading.Event()
 
     class _SlowThenFastOpener(FakeHttpOpener):
+        @override
         def __call__(self, req: Any, timeout: float | None = None) -> FakeHttpResponse:
             self.calls.append((req, timeout))
             if len(self.calls) == 1:
@@ -1181,6 +1189,7 @@ def test_join_enforces_cumulative_timeout_across_multiple_active_workers() -> No
     release_all = threading.Event()
 
     class _BlockingOpener(FakeHttpOpener):
+        @override
         def __call__(self, req: Any, timeout: float | None = None) -> FakeHttpResponse:
             nonlocal entered
             self.calls.append((req, timeout))

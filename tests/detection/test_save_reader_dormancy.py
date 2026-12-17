@@ -7,8 +7,8 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from tests.harness import FakeProcess
-from tests.harness.fs_audit import FilesystemActivityAudit, _apply_patch
+from tests.harness import FakeProcess, fs_audit
+from tests.harness.fs_audit import FilesystemActivityAudit
 from tests.harness.save_builder import SaveFileBuilder
 
 from expedition33_rpc.detection.bridge_provider import BridgeProviderProtocol, BridgeStateProvider
@@ -49,7 +49,7 @@ def test_dormancy_active_bridge_zero_disk_io(tmp_path: Path) -> None:
         resolve_calls.append(raw_zone)
         return original_resolve(raw_zone, zone_display)
 
-    _apply_patch(real_save_reader, "resolve_checkpoint_for_zone", tracked_resolve)
+    vars(fs_audit)["_apply_patch"](real_save_reader, "resolve_checkpoint_for_zone", tracked_resolve)
 
     fake_proc = FakeProcess(pid=4321, name="Sandfall-Win64-Shipping.exe")
     mock_bridge = MagicMock(spec=BridgeProviderProtocol)

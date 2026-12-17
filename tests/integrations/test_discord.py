@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import uuid
-from typing import Any
+from typing import Any, override
 
 import pytest
 from tests.harness import (
@@ -20,7 +20,7 @@ from tests.harness import (
     MockDiscordServer,
 )
 
-import expedition33_rpc.core.platform as platform
+from expedition33_rpc.core import platform
 from expedition33_rpc.core.orchestrator import AppOrchestrator
 from expedition33_rpc.core.presence import PresencePayload
 from expedition33_rpc.detection.detector import GameDetector
@@ -534,6 +534,7 @@ def test_discord_rpc_manager_deterministic_backoff_with_jitter_and_dual_clock() 
         return 0.25
 
     class FailingClient(DiscordIPCClient):
+        @override
         def connect(self, attempts: int | None = None) -> bool:
             del attempts
             return False
@@ -677,10 +678,12 @@ def test_discord_ipc_client_connect_precloses_stale_handle_and_manager_closes_on
     closed_clients: list[bool] = []
 
     class ExplodingClient(DiscordIPCClient):
+        @override
         def connect(self, attempts: int | None = None) -> bool:
             del attempts
             raise RuntimeError("Unexpected transport explosion")
 
+        @override
         def close(self) -> None:
             closed_clients.append(True)
             super().close()

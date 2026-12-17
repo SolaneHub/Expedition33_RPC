@@ -111,9 +111,9 @@ def test_lazy_loading_game_data_zero_io_on_import(monkeypatch: pytest.MonkeyPatc
         game_data.__dict__.pop(attr, None)
 
     load_called = False
-    original_load = game_data._load_game_data
+    original_load = vars(game_data)["_load_game_data"]
 
-    def tracking_load():
+    def tracking_load() -> object:
         nonlocal load_called
         load_called = True
         return original_load()

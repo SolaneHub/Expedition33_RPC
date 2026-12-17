@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
@@ -45,7 +45,7 @@ class TelemetryContentionSimulator:
     @contextlib.contextmanager
     def transient_lock(
         self, failures: int = 1, error_type: type[Exception] = PermissionError
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Simulates transient I/O lock (PermissionError / SharingViolation / OSError)
 
         for a configurable number of attempts (1..6) before allowing the read to proceed.
@@ -54,7 +54,10 @@ class TelemetryContentionSimulator:
 
         from expedition33_rpc.detection import bridge_provider
 
-        original_fn = bridge_provider._read_file_shared_text
+        original_fn = cast(
+            "Callable[[str | Path], str]",
+            vars(bridge_provider)["_read_file_shared_text"],
+        )
 
         def mock_read(path: str | Path) -> str:
             nonlocal remaining_failures
@@ -62,10 +65,9 @@ class TelemetryContentionSimulator:
                 remaining_failures -= 1
                 if error_type is PermissionError:
                     raise PermissionError(f"[WinError 32] Sharing violation: {path}")
-                elif error_type is OSError:
+                if error_type is OSError:
                     raise OSError(13, f"Sharing violation: {path}")
-                else:
-                    raise error_type(f"Simulated lock error on {path}")
+                raise error_type(f"Simulated lock error on {path}")
             return original_fn(path)
 
         with patch(

@@ -194,7 +194,7 @@ def test_find_game_win64_directory_parses_synthetic_libraryfolders_vdf(tmp_path:
     exe_file = game_win64 / "SandFall-Win64-Shipping.exe"
     exe_file.write_text("dummy binary", encoding="utf-8")
 
-    vdf_content = f'''"libraryfolders"
+    vdf_content = f""""libraryfolders"
 {{
 \t"0"
 \t{{
@@ -204,7 +204,7 @@ def test_find_game_win64_directory_parses_synthetic_libraryfolders_vdf(tmp_path:
 \t{{
 \t\t"path"\t\t"{custom_lib}"
 \t}}
-}}'''
+}}"""
     vdf_file = steamapps_dir / "libraryfolders.vdf"
     vdf_file.write_text(vdf_content, encoding="utf-8")
 

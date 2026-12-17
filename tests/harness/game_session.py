@@ -249,15 +249,15 @@ class GameSessionSimulator:
         """Simulates launching the game executable."""
         if pid is not None:
             self.pid = pid
-            self.mock_proc._pid = pid
-        self.mock_proc._is_running = True
+            self.mock_proc.set_pid(pid)
+        self.mock_proc.set_running(True)
         if self.mock_proc not in self.running_procs:
             self.running_procs.append(self.mock_proc)
         return self
 
     def stop_game(self) -> Self:
         """Simulates closing the game executable."""
-        self.mock_proc._is_running = False
+        self.mock_proc.set_running(False)
         self.running_procs.clear()
         return self
 
@@ -395,5 +395,5 @@ class GameSessionSimulator:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.cleanup()

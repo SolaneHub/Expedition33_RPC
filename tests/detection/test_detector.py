@@ -11,16 +11,14 @@ import threading
 import time
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import psutil
 import pytest
 from tests.harness import DualClockHarness, FakeProcess, SaveFileBuilder
 
-from expedition33_rpc.detection.bridge_provider import (
-    BridgeStateProvider,
-    _read_file_shared_text,
-)
+from expedition33_rpc.core.platform import read_file_shared_text as _read_file_shared_text
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import (
     GameDetector,
     GameState,
@@ -135,7 +133,7 @@ def test_tower_chained_trial_and_ntp_jump_resilience() -> None:
 
 @pytest.mark.unit
 def test_process_discovery_caching_stop_and_pid_reuse() -> None:
-    assert GameDetector(process_scanner=lambda: []).find_game_process() is None
+    assert GameDetector(process_scanner=list).find_game_process() is None
 
     proc = FakeProcess(pid=4001, name="Sandfall-Win64-Shipping.exe")
     procs = [proc]
@@ -674,7 +672,7 @@ def test_save_reader_protocol_and_reset_on_game_stop() -> None:
     save_reader = TrackingSaveReader()
     assert isinstance(save_reader, SaveReaderProtocol)
 
-    detector = GameDetector(process_scanner=lambda: [], save_reader=save_reader)
+    detector = GameDetector(process_scanner=list, save_reader=save_reader)
     state = detector.get_game_state()
     assert state.is_running is False
     assert save_reader.reset_calls == 1
@@ -701,6 +699,7 @@ def test_detector_save_reader_dormancy_and_fallback(tmp_path: Path) -> None:
             super().__init__(base_save_dir=base_save_dir)
             self.resolve_calls = 0
 
+        @override
         def resolve_checkpoint_for_zone(self, raw_zone: str, zone_display: str = "") -> str:
             self.resolve_calls += 1
             return super().resolve_checkpoint_for_zone(raw_zone, zone_display)
@@ -809,6 +808,7 @@ def test_game_detector_resets_and_invalidates_paths_on_pid_reuse(tmp_path: Path)
             super().__init__(*args, **kwargs)
             self.reset_calls = 0
 
+        @override
         def reset(self) -> None:
             self.reset_calls += 1
             super().reset()
@@ -818,6 +818,7 @@ def test_game_detector_resets_and_invalidates_paths_on_pid_reuse(tmp_path: Path)
             super().__init__(base_save_dir=base_save_dir)
             self.reset_calls = 0
 
+        @override
         def reset(self) -> None:
             self.reset_calls += 1
             super().reset()
@@ -890,11 +891,11 @@ def test_detector_caches_steam_resolver_and_propagates_now_and_config(tmp_path: 
         idle_poll_interval=7.5,
     )
     assert detector.idle_poll_interval == 7.5
-    r1 = detector._steam_resolver
+    r1: Any = vars(detector)["_steam_resolver"]
     state = detector.get_game_state(now_monotonic=100.0, now_epoch=1700000000.0)
     assert state.start_time == 1700000000.0
     assert tracker.zone_start_time == 1700000000.0
-    assert r1 is not None and detector._steam_resolver is r1
+    assert r1 is not None and vars(detector)["_steam_resolver"] is r1
 
     # SaveFileReader binary shared read sanity
     save_dir = tmp_path / "Saved" / "SaveGames"

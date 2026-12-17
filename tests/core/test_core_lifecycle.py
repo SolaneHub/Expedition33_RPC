@@ -12,9 +12,9 @@ import subprocess
 import sys
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import pytest
 from tests.harness import FakeWinreg
@@ -123,7 +123,7 @@ def test_get_current_executable_command(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 @contextlib.contextmanager
-def _startup_winreg(reg: Any) -> Iterator[Any]:
+def _startup_winreg(reg: Any) -> Generator[Any]:
     """Single OS-boundary patch for Windows registry access in startup tests."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(startup, "winreg", reg)
@@ -208,6 +208,7 @@ def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> 
     class ConfigurableWinreg(FakeWinreg):
         deny_write_open: bool = False
 
+        @override
         def OpenKey(
             self,
             key: int,
@@ -333,7 +334,12 @@ def test_single_instance_cross_platform_guards(tmp_path: Path) -> None:
             "release_single_instance_lock()\n"
         )
         proc = subprocess.run(
-            [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=5.0
+            [sys.executable, "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
         )
         assert proc.returncode == 0, proc.stderr
 
@@ -353,7 +359,12 @@ def test_single_instance_cross_platform_guards(tmp_path: Path) -> None:
             "release_single_instance_lock()\n"
         )
         proc = subprocess.run(
-            [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=5.0
+            [sys.executable, "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
         )
         assert proc.returncode == 0, proc.stderr
         assert env_lock_file.is_file()
@@ -493,12 +504,12 @@ def test_single_instance_lock_contention_and_atomic_removal(tmp_path: Path) -> N
 @pytest.mark.unit
 def test_win32_kernel32_typing_and_last_error_flag() -> None:
     """Verifies that Win32 kernel32 function bindings are strictly typed with use_last_error=True."""
-    import expedition33_rpc.core.platform as platform
+    from expedition33_rpc.core import platform
 
     if sys.platform != "win32":
         pytest.skip("Win32 ctypes bindings are only initialized on Windows")
 
-    kernel32 = platform._kernel32
+    kernel32: Any = vars(platform)["_kernel32"]
     assert kernel32 is not None
     # Check that CreateMutexW and PeekNamedPipe exist and are configured
     assert hasattr(kernel32, "CreateMutexW")
@@ -683,7 +694,7 @@ def test_main_smoke_test_invocation() -> None:
 @pytest.mark.unit
 def test_smoke_test_runs_without_tkinter(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verifies that run_smoke_test succeeds even if tkinter is uninstalled/unavailable."""
-    modules_dict = cast(dict[str, Any], sys.modules)
+    modules_dict = cast("dict[str, Any]", sys.modules)
     monkeypatch.setitem(modules_dict, "tkinter", None)
     monkeypatch.setitem(modules_dict, "_tkinter", None)
     with pytest.raises(SystemExit) as exc_info:
@@ -735,7 +746,12 @@ def test_smoke_test_default_and_explicit_settings_isolation(tmp_path: Path) -> N
         "        assert exc.code == 0, f'Unexpected exit code: {exc.code}'\n"
     )
     proc = subprocess.run(
-        [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=10.0
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10.0,
+        check=False,
     )
     assert proc.returncode == 0, proc.stderr
     assert custom_settings.parent.is_dir()
@@ -813,7 +829,7 @@ def test_main_runs_and_releases_lock(tmp_path: Path) -> None:
         lock_released = True
 
     orchestrator = AppOrchestrator(
-        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        detector=GameDetector(bridge_provider=None, process_scanner=list),
         rpc_manager=DiscordRPCManager(
             client=DiscordIPCClient(client_id="main_test", transport=DiscordPipeSimulator())
         ),

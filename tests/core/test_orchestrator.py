@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import override
 
 import pytest
 from tests.harness import (
@@ -98,7 +99,7 @@ def test_orchestrator_init_configuration_and_startup_sync(tmp_path: Path) -> Non
         is_stopping=_custom_stopping,
     )
     settings = SettingsService(path=tmp_path / "settings.json")
-    detector = GameDetector(bridge_provider=None, process_scanner=lambda: [])
+    detector = GameDetector(bridge_provider=None, process_scanner=list)
     fake_startup = FakeStartupService(enabled=False)
 
     orch = AppOrchestrator(
@@ -152,6 +153,7 @@ def test_orchestrator_step_update_coordinates_subsystems_and_resilience(tmp_path
         assert events[0][1] is False
 
     class FailingProvider(BridgeStateProvider):
+        @override
         def read_game_data(self, min_valid_timestamp: float | None = None) -> None:
             del min_valid_timestamp
             raise RuntimeError("Telemetry failure")
@@ -240,11 +242,11 @@ def test_orchestrator_lifecycle_start_stop_and_adaptive_backoff() -> None:
     assert len(fake_updater.check_in_background_calls) == 1
     orch.start()  # idempotent
 
+    worker = orch.worker_thread
     orch.stop()
     assert orch.running is False
-    if orch.worker_thread is not None:
-        orch.worker_thread.join(timeout=1.0)
-        assert not orch.worker_thread.is_alive()
+    worker.join(timeout=1.0)
+    assert not worker.is_alive()
     assert rpc.is_connected is False
 
 
@@ -385,6 +387,7 @@ def test_orchestrator_os_toggles_and_failure_preservation(tmp_path: Path) -> Non
 
     # Uninstall failure preserves True
     class FailingUninstall(FakeBridgeInstaller):
+        @override
         def uninstall_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             return False, "locked"
@@ -408,7 +411,7 @@ def test_orchestrator_facade_methods_and_status_snapshot(tmp_path: Path) -> None
     settings.set_anti_spoiler_enabled(True)
     updater = FakeUpdater(state=UpdateState.AVAILABLE, status_text="Update: Available (v2.0.0)")
     orch = AppOrchestrator(
-        detector=GameDetector(bridge_provider=None, process_scanner=lambda: []),
+        detector=GameDetector(bridge_provider=None, process_scanner=list),
         rpc_manager=_make_connected_rpc()[0],
         settings_service=settings,
         updater=updater,
@@ -502,6 +505,7 @@ def test_orchestrator_async_bridge_install_concurrency_notification_and_errors(
     release = threading.Event()
 
     class BlockingInstaller(FakeBridgeInstaller):
+        @override
         def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             self.install_call_count += 1
@@ -601,6 +605,7 @@ def test_orchestrator_zero_io_under_bridge_lock_non_blocking(tmp_path: Path) -> 
     release_io = threading.Event()
 
     class BlockingInstaller(FakeBridgeInstaller):
+        @override
         def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             install_entered.set()
@@ -608,6 +613,7 @@ def test_orchestrator_zero_io_under_bridge_lock_non_blocking(tmp_path: Path) -> 
             self.installed = True
             return True, "Installed"
 
+        @override
         def uninstall_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             uninstall_entered.set()
@@ -615,6 +621,7 @@ def test_orchestrator_zero_io_under_bridge_lock_non_blocking(tmp_path: Path) -> 
             self.installed = False
             return True, "Uninstalled"
 
+        @override
         def is_bridge_installed(self, win64_dir: Path | str | None = None) -> bool:
             del win64_dir
             probe_entered.set()
@@ -664,6 +671,7 @@ def test_orchestrator_step_update_probe_discards_stale_result_on_concurrent_togg
             super().__init__(installed=True)
             self.block_probe = False
 
+        @override
         def is_bridge_installed(self, win64_dir: Path | str | None = None) -> bool:
             del win64_dir
             if self.block_probe:
@@ -704,6 +712,7 @@ def test_orchestrator_async_install_vs_toggle_bridge_no_stale_overwrite(tmp_path
     release_install = threading.Event()
 
     class BlockingAutoInstaller(FakeBridgeInstaller):
+        @override
         def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             self.install_call_count += 1
@@ -748,6 +757,7 @@ def test_orchestrator_toggle_bridge_vs_install_bridge_to_serialized(tmp_path: Pa
     release_uninstall = threading.Event()
 
     class BlockingUninstallInstaller(FakeBridgeInstaller):
+        @override
         def uninstall_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             uninstall_entered.set()
@@ -796,6 +806,7 @@ def test_orchestrator_join_bridge_install_self_thread_returns_false_without_dead
     orch_ref: list[AppOrchestrator] = []
 
     class SelfJoiningInstaller(FakeBridgeInstaller):
+        @override
         def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
             del win64_dir
             self_join_results.append(orch_ref[0].join_bridge_install(timeout=1.0))

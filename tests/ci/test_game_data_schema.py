@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tools.verify_game_data import verify_game_data
@@ -20,7 +21,7 @@ def test_game_data_ssot_integrity() -> None:
 
 def test_verify_game_data_detects_missing_language(tmp_path: Path) -> None:
     """Verifies verify_game_data fails when a required language is missing."""
-    invalid_data = {
+    invalid_data: dict[str, Any] = {
         "localized_presentation": {
             "en-US": {
                 "in_menu": "In Menu",
@@ -48,7 +49,7 @@ def test_verify_game_data_detects_missing_language(tmp_path: Path) -> None:
 
 def test_verify_game_data_detects_malformed_trials(tmp_path: Path) -> None:
     """Verifies verify_game_data fails when endless_tower_trials has invalid entries."""
-    invalid_data = {
+    invalid_data: dict[str, Any] = {
         "localized_presentation": {},
         "zone_name_overrides_by_lang": {},
         "checkpoint_names_by_lang": {},
@@ -68,7 +69,7 @@ def test_verify_game_data_detects_malformed_trials(tmp_path: Path) -> None:
 
 def test_verify_game_data_detects_invalid_process_tokens_and_checkpoints(tmp_path: Path) -> None:
     """Verifies verify_game_data fails on invalid target_process_names, main_menu_tokens, and contextual_checkpoints."""
-    invalid_data = {
+    invalid_data: dict[str, Any] = {
         "localized_presentation": {},
         "zone_name_overrides_by_lang": {},
         "checkpoint_names_by_lang": {},

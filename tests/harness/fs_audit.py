@@ -8,13 +8,14 @@ import inspect
 import mmap
 import os
 import pathlib
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, cast
 
 type FsViolation = dict[str, Any]
 
 # 12 Target functions to monitor for filesystem calls originating from save_reader.py or on .sav files
-_ORIGINAL_OPEN = builtins.open
+_ORIGINAL_OPEN: Callable[..., Any] = builtins.open
 _ORIGINAL_MMAP = mmap.mmap
 _ORIGINAL_PATH_STAT = pathlib.Path.stat
 _ORIGINAL_PATH_ITERDIR = pathlib.Path.iterdir
@@ -46,7 +47,7 @@ class FilesystemActivityAudit:
         self.start()
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.stop()
 
     def _is_from_save_reader(self) -> bool:
@@ -68,10 +69,13 @@ class FilesystemActivityAudit:
             if isinstance(arg, int) and arg in self._sav_fds:
                 return True
             if isinstance(arg, (str, bytes, os.PathLike)):
+                raw_path = os.fspath(
+                    cast("str | bytes | os.PathLike[str] | os.PathLike[bytes]", arg)
+                )
                 p = (
-                    os.fspath(arg)
-                    if not isinstance(arg, bytes)
-                    else arg.decode("latin1", "replace")
+                    raw_path.decode("latin1", "replace")
+                    if isinstance(raw_path, bytes)
+                    else raw_path
                 )
                 p_lower = p.lower()
                 if p_lower.endswith(".sav") or ".sav" in p_lower:
@@ -96,10 +100,12 @@ class FilesystemActivityAudit:
 
         def hooked_open(*args: Any, **kwargs: Any) -> Any:
             audit._record("open", *args)
-            handle = _ORIGINAL_OPEN(*args, **kwargs)
+            handle: Any = _ORIGINAL_OPEN(*args, **kwargs)
             if audit._is_sav_target(*args):
                 with contextlib.suppress(Exception):
-                    audit._sav_fds.add(handle.fileno())
+                    fd = handle.fileno()
+                    if isinstance(fd, int):
+                        audit._sav_fds.add(fd)
             return handle
 
         def hooked_mmap(*args: Any, **kwargs: Any) -> Any:

@@ -9,7 +9,7 @@ import urllib.error
 from collections.abc import Callable
 from email.message import Message
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, override
 
 from expedition33_rpc.core.orchestrator import (
     BridgeInstallerProtocol,
@@ -46,6 +46,7 @@ class FakeBridgeInstaller(BridgeInstallerProtocol):
         self.install_call_count = 0
         self.uninstall_call_count = 0
 
+    @override
     def find_game_win64_directory(
         self,
         target_process_names: Any = None,
@@ -55,10 +56,12 @@ class FakeBridgeInstaller(BridgeInstallerProtocol):
         del target_process_names, known_win64_dir, known_exe_path
         return self.game_win64_dir
 
+    @override
     def is_bridge_installed(self, win64_dir: Path | str | None = None) -> bool:
         del win64_dir
         return self.installed
 
+    @override
     def install_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
         del win64_dir
         self.install_call_count += 1
@@ -76,6 +79,7 @@ class FakeBridgeInstaller(BridgeInstallerProtocol):
             if self.install_done_event is not None:
                 self.install_done_event.set()
 
+    @override
     def uninstall_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]:
         del win64_dir
         self.uninstall_call_count += 1
@@ -93,18 +97,22 @@ class FakeStartupService(StartupProtocol):
         self.set_result = set_result
         self.synced = False
 
+    @override
     def is_startup_enabled(self) -> bool:
         return self.enabled
 
+    @override
     def set_startup_enabled(self, enable: bool) -> bool:
         if not self.set_result:
             return False
         self.enabled = enable
         return True
 
+    @override
     def sync_startup_path(self) -> None:
         self.synced = True
 
+    @override
     def toggle_startup(self) -> bool:
         if not self.set_result:
             return self.enabled
@@ -137,15 +145,18 @@ class FakeUpdater(UpdaterProtocol):
         self._worker_started_event = worker_started_event
         self._release_worker_event = release_worker_event
 
+    @override
     def cancel(self) -> None:
         self.cancel_called = True
         if self._release_worker_event is not None:
             self._release_worker_event.set()
 
+    @override
     def join(self, timeout: float | None = None) -> None:
         if self.worker_thread is not None:
             self.worker_thread.join(timeout=timeout)
 
+    @override
     def check_in_background(
         self,
         delay_seconds: float = 0.0,
@@ -163,10 +174,12 @@ class FakeUpdater(UpdaterProtocol):
         self.worker_thread = t
         t.start()
 
+    @override
     def open_release_page(self) -> bool:
         self.open_release_page_called = True
         return True
 
+    @override
     def get_status_text(self) -> str:
         return self.status_text
 
@@ -175,14 +188,14 @@ class FakeWinregKey:
     """In-memory handle for a simulated Windows registry key."""
 
     def __init__(self, store: dict[str, tuple[Any, int]], subkey: str) -> None:
-        self._store = store
+        self.store = store
         self.subkey = subkey
         self.closed = False
 
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.closed = True
 
 
@@ -226,9 +239,9 @@ class FakeWinreg:
     def QueryValueEx(self, key: FakeWinregKey, value_name: str) -> tuple[Any, int]:
         if self.query_error is not None:
             raise self.query_error
-        if value_name not in key._store:
+        if value_name not in key.store:
             raise FileNotFoundError(f"Registry value not found: {value_name}")
-        return key._store[value_name]
+        return key.store[value_name]
 
     def SetValueEx(
         self,
@@ -241,14 +254,14 @@ class FakeWinreg:
         del reserved
         if self.set_error is not None:
             raise self.set_error
-        key._store[value_name] = (value, value_type)
+        key.store[value_name] = (value, value_type)
 
     def DeleteValue(self, key: FakeWinregKey, value_name: str) -> None:
         if self.delete_error is not None:
             raise self.delete_error
-        if value_name not in key._store:
+        if value_name not in key.store:
             raise FileNotFoundError(f"Registry value not found: {value_name}")
-        del key._store[value_name]
+        del key.store[value_name]
 
 
 class FakeHttpResponse:
@@ -274,7 +287,7 @@ class FakeHttpResponse:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.closed = True
 
 

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-import tools.run_matrix as run_matrix
+from tools import run_matrix
 from tools.run_matrix import (
     TIER_SLAS,
     MatrixStep,
@@ -101,17 +101,27 @@ def test_resolve_tool_command_fallbacks(tmp_path: Path, monkeypatch: pytest.Monk
     fake_python.write_text("", encoding="utf-8")
     monkeypatch.setattr(sys, "executable", str(fake_python))
 
-    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/local/bin/pyright")
+    def fake_which_found(_name: str) -> str:
+        return "/usr/local/bin/pyright"
+
+    monkeypatch.setattr(shutil, "which", fake_which_found)
     assert resolve_tool_command("pyright") == ["/usr/local/bin/pyright"]
 
-    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    def fake_which_missing(_name: str) -> None:
+        return None
+
+    monkeypatch.setattr(shutil, "which", fake_which_missing)
     assert resolve_tool_command("pyright", "--strict") == ["uv", "run", "pyright", "--strict"]
 
 
 @pytest.mark.unit
 def test_run_tier_strict_sla_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
     step = MatrixStep("Dummy Step", ["python", "--version"])
-    monkeypatch.setattr(run_matrix, "get_steps_for_tier", lambda _tier: [step])
+
+    def fake_steps_single(_tier: str) -> list[MatrixStep]:
+        return [step]
+
+    monkeypatch.setattr(run_matrix, "get_steps_for_tier", fake_steps_single)
 
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
@@ -146,7 +156,10 @@ def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
             return subprocess.CompletedProcess(args=cmd, returncode=3, stdout="out-c\n", stderr="")
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="out-a\n", stderr="")
 
-    monkeypatch.setattr(run_matrix, "get_steps_for_tier", lambda _tier: steps)
+    def fake_steps_many(_tier: str) -> list[MatrixStep]:
+        return steps
+
+    monkeypatch.setattr(run_matrix, "get_steps_for_tier", fake_steps_many)
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     rc = run_tier("fast", strict_sla=False)
