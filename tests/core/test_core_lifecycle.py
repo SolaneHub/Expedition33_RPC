@@ -420,6 +420,65 @@ def test_win32_kernel32_typing_and_last_error_flag() -> None:
 
 
 @pytest.mark.unit
+def test_single_instance_win32_idempotency_simulated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulates Win32 CreateMutexW ERROR_ALREADY_EXISTS to verify idempotent re-acquisition."""
+    owned: dict[str, int] = {}
+    handles: dict[int, str] = {}
+    next_handle = 100
+    last_error_box = [0]
+    create_calls: list[str] = []
+    closed_handles: list[int] = []
+
+    class _FakeKernel32:
+        def CreateMutexW(self, _sec: object, _initial: bool, name: str) -> int:
+            nonlocal next_handle
+            create_calls.append(name)
+            next_handle += 1
+            handle = next_handle
+            if name in owned:
+                last_error_box[0] = 183  # ERROR_ALREADY_EXISTS
+                return handle
+            owned[name] = handle
+            handles[handle] = name
+            last_error_box[0] = 0
+            return handle
+
+        def CloseHandle(self, handle: int) -> int:
+            closed_handles.append(handle)
+            name = handles.pop(handle, None)
+            if name is not None and owned.get(name) == handle:
+                owned.pop(name, None)
+            return 1
+
+    def _set_last_error(code: int) -> None:
+        last_error_box[0] = code
+
+    def _get_last_error() -> int:
+        return last_error_box[0]
+
+    monkeypatch.setattr(core_platform.sys, "platform", "win32")
+    monkeypatch.setattr(core_platform, "_kernel32", _FakeKernel32())
+    monkeypatch.setattr(core_platform.ctypes, "set_last_error", _set_last_error, raising=False)
+    monkeypatch.setattr(core_platform.ctypes, "get_last_error", _get_last_error, raising=False)
+
+    with SingleInstanceLock(mutex_name="Local\\SimA") as lock:
+        assert lock.acquire() is True  # Idempotent re-acquisition via context manager
+        assert create_calls == ["Local\\SimA"]
+
+        contender = SingleInstanceLock(mutex_name="Local\\SimA")
+        assert contender.acquire() is False
+
+        # Changing target mutex name closes previous handle and acquires the new mutex
+        lock.mutex_name = "Local\\SimB"
+        assert lock.acquire() is True
+        assert create_calls[-1] == "Local\\SimB"
+        assert "Local\\SimA" not in owned
+        assert "Local\\SimB" in owned
+
+    assert not owned
+
+
+@pytest.mark.unit
 def test_read_file_shared_text_nonexistent_raises_immediately_without_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

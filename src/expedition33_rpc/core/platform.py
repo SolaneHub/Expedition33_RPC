@@ -101,6 +101,7 @@ class SingleInstanceLock:
         self.mutex_name = mutex_name
         self.lock_path = lock_path
         self._mutex_handle: Any = None
+        self._active_mutex_name: str | None = None
         self._flock_file: Any = None
         self._is_locked: bool = False
 
@@ -111,33 +112,40 @@ class SingleInstanceLock:
         or False if another instance is already holding the lock.
         """
         if sys.platform == "win32":
-            target_name = (
-                self.mutex_name
-                if self.mutex_name is not None
-                else os.environ.get(
-                    "EXPEDITION33_MUTEX_NAME", "Local\\Expedition33_Discord_RPC_Mutex"
-                )
-            )
-            if _kernel32 is None:
-                return True
-            handle = _kernel32.CreateMutexW(None, False, target_name)
-            last_error = ctypes.get_last_error()
-            # ERROR_ALREADY_EXISTS = 183, ERROR_ACCESS_DENIED = 5
-            if last_error in (183, 5):
-                if handle:
-                    with contextlib.suppress(Exception):
-                        _kernel32.CloseHandle(handle)
-                return False
-            if not handle or handle == -1:
-                return False
-            if self._mutex_handle is not None and handle != self._mutex_handle:
-                with contextlib.suppress(Exception):
-                    _kernel32.CloseHandle(self._mutex_handle)
-            self._mutex_handle = handle
-            self._is_locked = True
-            return True
-
+            return self._acquire_win32()
         return self._acquire_posix()
+
+    def _acquire_win32(self) -> bool:
+        target_name = (
+            self.mutex_name
+            if self.mutex_name is not None
+            else os.environ.get("EXPEDITION33_MUTEX_NAME", "Local\\Expedition33_Discord_RPC_Mutex")
+        )
+        if _kernel32 is None:
+            return True
+        if self._mutex_handle is not None:
+            if self._active_mutex_name == target_name:
+                return True
+            with contextlib.suppress(Exception):
+                _kernel32.CloseHandle(self._mutex_handle)
+            self._mutex_handle = None
+            self._active_mutex_name = None
+            self._is_locked = False
+        ctypes.set_last_error(0)
+        handle = _kernel32.CreateMutexW(None, False, target_name)
+        last_error = ctypes.get_last_error()
+        # ERROR_ALREADY_EXISTS = 183, ERROR_ACCESS_DENIED = 5
+        if last_error in (183, 5):
+            if handle:
+                with contextlib.suppress(Exception):
+                    _kernel32.CloseHandle(handle)
+            return False
+        if not handle or handle == -1:
+            return False
+        self._mutex_handle = handle
+        self._active_mutex_name = target_name
+        self._is_locked = True
+        return True
 
     def _acquire_posix(self) -> bool:
         try:
@@ -196,6 +204,7 @@ class SingleInstanceLock:
                 with contextlib.suppress(Exception):
                     _kernel32.CloseHandle(self._mutex_handle)
             self._mutex_handle = None
+            self._active_mutex_name = None
         self._release_posix()
         self._is_locked = False
 
