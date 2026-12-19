@@ -20,6 +20,7 @@ from typing import Any, cast, override
 import pytest
 from tests.harness import (
     DiscordPipeSimulator,
+    DualClockHarness,
     FakeBridgeInstaller,
     FakeStartupService,
     FakeUpdater,
@@ -99,7 +100,7 @@ def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(
 
 
 @contextlib.contextmanager
-def _startup_winreg(reg: Any) -> Generator[Any]:
+def _startup_winreg(reg: FakeWinreg | None) -> Generator[FakeWinreg | None]:
     """Single OS-boundary patch for Windows registry access in startup tests."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(startup, "winreg", reg)
@@ -140,56 +141,43 @@ def test_get_current_executable_command(
 
 
 @pytest.mark.unit
-def test_is_startup_enabled_command_validation(tmp_path: Path) -> None:
-    """is_startup_enabled extracts the binary path from both frozen and module commands."""
+def test_startup_registry_lifecycle_and_command_validation(tmp_path: Path) -> None:
+    """Verifies startup constants, enable/disable/toggle, binary validation, and winreg=None fallback."""
+    assert startup.RUN_KEY == r"Software\Microsoft\Windows\CurrentVersion\Run"
+    assert startup.APP_NAME == "Expedition33_DiscordRPC"
+
     run_key = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
     fake_py = tmp_path / "python.exe"
     fake_py.touch()
     fake_exe = tmp_path / "Expedition33_RPC.exe"
     fake_exe.touch()
 
-    reg = FakeWinreg(
-        initial={
-            run_key: {startup.APP_NAME: (f'"{fake_py}" -m expedition33_rpc', FakeWinreg.REG_SZ)}
-        }
-    )
+    reg = FakeWinreg(initial={run_key: {}})
     with _startup_winreg(reg):
-        assert startup.is_startup_enabled() is True
-        _set_run_key(reg, f'"{fake_exe}"')
-        assert startup.is_startup_enabled() is True
-        _set_run_key(reg, f'"{tmp_path / "nonexistent.exe"}"')
         assert startup.is_startup_enabled() is False
 
-
-@pytest.mark.unit
-def test_startup_frozen_constants_contract() -> None:
-    assert startup.RUN_KEY == r"Software\Microsoft\Windows\CurrentVersion\Run"
-    assert startup.APP_NAME == "Expedition33_DiscordRPC"
-
-
-@pytest.mark.unit
-def test_startup_enable_disable_and_toggle() -> None:
-    run_key = (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY)
-    fake = FakeWinreg(initial={run_key: {}})
-    with _startup_winreg(fake):
         assert startup.set_startup_enabled(True) is True
-        with fake.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key:
-            val, reg_type = fake.QueryValueEx(key, startup.APP_NAME)
+        with reg.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key:
+            val, reg_type = reg.QueryValueEx(key, startup.APP_NAME)
             assert isinstance(val, str) and val != ""
             assert reg_type == FakeWinreg.REG_SZ
         assert startup.is_startup_enabled() is True
 
         assert startup.set_startup_enabled(False) is True
         with (
-            fake.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key,
+            reg.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key,
             pytest.raises(FileNotFoundError),
         ):
-            fake.QueryValueEx(key, startup.APP_NAME)
+            reg.QueryValueEx(key, startup.APP_NAME)
         assert startup.is_startup_enabled() is False
 
+        _set_run_key(reg, f'"{fake_py}" -m expedition33_rpc')
+        assert startup.is_startup_enabled() is True
+        _set_run_key(reg, f'"{fake_exe}"')
+        assert startup.is_startup_enabled() is True
+        _set_run_key(reg, f'"{tmp_path / "nonexistent.exe"}"')
+        assert startup.is_startup_enabled() is False
 
-@pytest.mark.unit
-def test_startup_disabled_when_winreg_none() -> None:
     with _startup_winreg(None):
         assert startup.is_startup_enabled() is False
         assert startup.set_startup_enabled(True) is False
@@ -198,8 +186,8 @@ def test_startup_disabled_when_winreg_none() -> None:
 
 
 @pytest.mark.unit
-def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> None:
-    """toggle_startup returns real is_startup_enabled() state when registry mutation fails."""
+def test_startup_toggle_failure_and_delete_permission_error(tmp_path: Path) -> None:
+    """toggle_startup returns real unchanged state on open/set/delete failures and respects errno."""
 
     class ConfigurableWinreg(FakeWinreg):
         deny_write_open: bool = False
@@ -235,25 +223,9 @@ def test_startup_toggle_failure_returns_real_unchanged_state(tmp_path: Path) -> 
         assert startup.is_startup_enabled() is True
         assert startup.toggle_startup() is True
         assert startup.is_startup_enabled() is True
+        reg.deny_write_open = False
 
-
-@pytest.mark.unit
-def test_startup_toggle_delete_value_permission_error_preserves_enabled_state(
-    tmp_path: Path,
-) -> None:
-    """winreg_delete_value must not swallow PermissionError / non-ENOENT OSErrors."""
-    fake_exe = tmp_path / "Expedition33_RPC.exe"
-    fake_exe.touch()
-    reg = FakeWinreg(
-        initial={
-            (FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY): {
-                startup.APP_NAME: (f'"{fake_exe}"', FakeWinreg.REG_SZ),
-            }
-        }
-    )
-    reg.delete_error = PermissionError("Access is denied")
-    with _startup_winreg(reg):
-        assert startup.is_startup_enabled() is True
+        reg.delete_error = PermissionError("Access is denied")
         assert startup.toggle_startup() is True
         assert startup.is_startup_enabled() is True
 
@@ -297,20 +269,22 @@ def test_get_resource_path_frozen_meipass(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 @pytest.mark.unit
-def test_single_instance_cross_platform_guards(tmp_path: Path) -> None:
-    """Verifies environment lock overrides and real OS contention for SingleInstanceLock."""
+def test_single_instance_lock_lifecycle_and_env_guard(tmp_path: Path) -> None:
+    """Verifies env lock overrides, real OS contention, idempotency, context manager, and cleanup."""
+    is_win = sys.platform == "win32"
     repo_root = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
     env["PYTHONPATH"] = str(repo_root / "src")
 
-    if sys.platform == "win32":
+    lock_file = tmp_path / "app_instance.lock"
+    if is_win:
         test_mutex = f"Local\\TestGuardMutex_{os.getpid()}_{time.monotonic_ns()}"
         env["EXPEDITION33_MUTEX_NAME"] = test_mutex
         lock_kwargs: dict[str, Any] = {"mutex_name": test_mutex}
     else:
         env_lock_file = tmp_path / "env_guard.lock"
         env["EXPEDITION33_LOCK_FILE"] = str(env_lock_file)
-        lock_kwargs = {"lock_path": tmp_path / "contention_guard.lock"}
+        lock_kwargs = {"lock_path": lock_file}
 
     script = (
         "from expedition33_rpc.core.platform import SingleInstanceLock\n"
@@ -326,29 +300,8 @@ def test_single_instance_cross_platform_guards(tmp_path: Path) -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    if sys.platform != "win32":
+    if not is_win:
         assert (tmp_path / "env_guard.lock").is_file()
-
-    holder = SingleInstanceLock(**lock_kwargs)
-    contender = SingleInstanceLock(**lock_kwargs)
-    assert holder.acquire() is True
-    try:
-        assert contender.acquire() is False
-    finally:
-        contender.release()
-        holder.release()
-
-
-@pytest.mark.unit
-def test_single_instance_lock_contention_and_atomic_removal(tmp_path: Path) -> None:
-    """Verifies SingleInstanceLock contention, idempotency, context manager, and cleanup."""
-    is_win = sys.platform == "win32"
-    lock_file = tmp_path / "app_instance.lock"
-    lock_kwargs: dict[str, Any] = (
-        {"mutex_name": f"Local\\TestInstanceMutex_{os.getpid()}_{time.monotonic_ns()}"}
-        if is_win
-        else {"lock_path": lock_file}
-    )
 
     lock1 = SingleInstanceLock(**lock_kwargs)
     assert lock1.acquire() is True
@@ -526,12 +479,12 @@ def test_peek_named_pipe_ready_cross_platform_and_backoff(
             raise OSError("Not a real fd")
 
     fake_kernel32 = _FakeKernel32(ret_val=1, avail_bytes=42)
-    now = [100.0]
+    clock = DualClockHarness(initial_monotonic=100.0)
     sleeps: list[float] = []
 
     def _fake_sleep(duration: float) -> None:
         sleeps.append(duration)
-        now[0] += duration
+        clock.advance(duration)
 
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(core_platform, "_kernel32", fake_kernel32)
@@ -540,18 +493,22 @@ def test_peek_named_pipe_ready_cross_platform_and_backoff(
     for invalid in (None, MockStream(), -1):
         assert peek_named_pipe_ready(invalid) is True
 
-    assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=lambda: now[0]) is True
+    assert (
+        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=clock.monotonic_clock) is True
+    )
     assert sleeps == []
 
     fake_kernel32.avail_bytes = 0
-    assert peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=lambda: now[0]) is False
+    assert (
+        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=clock.monotonic_clock) is False
+    )
     assert sleeps == pytest.approx([0.001, 0.002, 0.004, 0.008, 0.015, 0.015, 0.005])
     assert max(sleeps) <= 0.015
-    assert now[0] == pytest.approx(100.05)
+    assert clock.monotonic == pytest.approx(100.05)
 
     fake_kernel32.ret_val = 0
     with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
-        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=lambda: now[0])
+        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=clock.monotonic_clock)
 
 
 # ---------------------------------------------------------------------------

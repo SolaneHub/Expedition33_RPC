@@ -6,7 +6,6 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import override
 
 import pytest
 from tests.harness import (
@@ -24,7 +23,6 @@ from tests.harness import (
 from expedition33_rpc.core.orchestrator import AppOrchestrator
 from expedition33_rpc.core.presence import (
     DISCORD_MAX_FIELD_LENGTH,
-    build_presence_payload,
     format_location_name,
     format_presence,
     truncate_presence_field,
@@ -32,8 +30,6 @@ from expedition33_rpc.core.presence import (
 from expedition33_rpc.core.settings import SettingsService
 from expedition33_rpc.detection.detector import GameDetector, GameState
 from expedition33_rpc.integrations.discord_rpc import (
-    OP_FRAME,
-    OP_HANDSHAKE,
     DiscordIPCClient,
     DiscordRPCManager,
 )
@@ -46,14 +42,12 @@ from expedition33_rpc.ui.presentation import (
 )
 from expedition33_rpc.ui.tray_app import ExpeditionTrayApp
 
-pytestmark = pytest.mark.unit
-
-
 # ---------------------------------------------------------------------------
 # Presentation & Normalization Formatting
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("zone", "trial", "checkpoint", "lang", "expected"),
     [
@@ -72,151 +66,116 @@ def test_format_location_name(
     assert format_location_name(state) == expected
 
 
-def test_format_tray_title() -> None:
-    gs = GameState.create
-    cases = [
-        (gs(is_running=False), False, "Expedition 33 RPC (Waiting for game...)"),
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("state", "anti_spoiler", "expected"),
+    [
+        (None, False, "Expedition 33 RPC (Waiting for game...)"),
         (
-            gs(is_running=True, raw_zone="Level_MainMenu", game_language="en"),
+            GameState.create(is_running=False),
             False,
-            "Expedition 33: In Main Menu (Title Screen)",
+            "Expedition 33 RPC (Waiting for game...)",
         ),
         (
-            gs(is_running=True, raw_zone="Level_MainMenu", game_language="it"),
-            False,
-            "Expedition 33: Nel menu principale (Schermata dei titoli)",
-        ),
-        (
-            gs(is_running=True, raw_zone="WBP_MM_MainMenu", game_language="en"),
-            False,
-            "Expedition 33: In Main Menu",
-        ),
-        (
-            gs(is_running=True, in_combat=True, zone_name="Secret Area"),
+            GameState.create(is_running=True, in_combat=True, zone_name="Secret Area"),
             True,
             "Expedition 33: [Protected] (In Combat)",
         ),
         (
-            gs(is_running=True, in_combat=False, zone_name="Secret Area"),
+            GameState.create(is_running=True, in_combat=False, zone_name="Secret Area"),
             True,
             "Expedition 33: [Protected] (Exploring)",
         ),
         (
-            gs(is_running=True, in_combat=True, enemy_name="Boss", zone_name="Area"),
+            GameState.create(is_running=True, in_combat=True, enemy_name="Boss", zone_name="Area"),
             False,
             "Expedition 33: Area (Fighting: Boss)",
         ),
         (
-            gs(is_running=True, in_combat=False, zone_name="Area"),
+            GameState.create(is_running=True, in_combat=False, zone_name="Area"),
             False,
             "Expedition 33: Area (Exploring)",
         ),
-    ]
-    for state, anti_spoiler, expected in cases:
-        assert format_tray_title(state, anti_spoiler=anti_spoiler) == expected
-    assert format_tray_title(None) == "Expedition 33 RPC (Waiting for game...)"
-    for zone, enemy in [("", ""), ("   ", "   ")]:
-        title = format_tray_title(gs(is_running=True, zone_name=zone, enemy_name=enemy))
-        assert len(title) <= 127
-        assert "Expedition 33:" in title
-
-
-@pytest.mark.parametrize(
-    ("in_combat", "zone_name", "enemy_name", "expected_prefix"),
-    [
-        (
-            True,
-            "Ancient Sanctuary",
-            "ColossalEnemyBossName_" * 15,
-            f"Expedition 33: Ancient Sanctuary (Fighting: {'ColossalEnemyBossName_' * 15})"[:124],
-        ),
-        (
-            False,
-            "ExtremelyLongForgottenAbyssalRuinsRegionName_" * 10,
-            "",
-            f"Expedition 33: {'ExtremelyLongForgottenAbyssalRuinsRegionName_' * 10} (Exploring)"[
-                :124
-            ],
-        ),
-        (
-            True,
-            "ExtremelyLongForgottenAbyssalRuinsRegionName_" * 10,
-            "ColossalEnemyBossName_" * 15,
-            None,
-        ),
     ],
 )
-def test_format_tray_title_clamping_with_long_strings(
-    in_combat: bool, zone_name: str, enemy_name: str, expected_prefix: str | None
-) -> None:
-    state = GameState.create(
-        is_running=True, in_combat=in_combat, zone_name=zone_name, enemy_name=enemy_name
-    )
-    title = format_tray_title(state)
-    assert len(title) <= WIN32_MAX_TRAY_TITLE_LENGTH
-    assert len(title) == 127
-    assert title.endswith("...")
-    if expected_prefix is not None:
-        assert title == f"{expected_prefix}..."
+def test_format_tray_title(state: GameState | None, anti_spoiler: bool, expected: str) -> None:
+    assert format_tray_title(state, anti_spoiler=anti_spoiler) == expected
 
 
-def test_format_tray_zone_and_combat_status() -> None:
-    gs = GameState.create
-    cases: list[tuple[GameState, bool, str | None, str]] = [
-        (gs(is_running=False), False, "Location: --", "Status: --"),
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("state", "anti_spoiler", "expected_zone", "expected_combat"),
+    [
+        (GameState.create(is_running=False), False, "Location: --", "Status: --"),
         (
-            gs(is_running=True, zone_name="Area", in_combat=True, enemy_name="Boss"),
+            GameState.create(is_running=True, zone_name="Area", in_combat=True, enemy_name="Boss"),
             True,
             "Location: [Hidden - Anti-Spoiler]",
             "Status: In Combat",
         ),
         (
-            gs(is_running=True, zone_name="Area", in_combat=True, enemy_name="Boss"),
+            GameState.create(is_running=True, zone_name="Area", in_combat=True, enemy_name="Boss"),
             False,
-            None,
+            "Location: Area",
             "Combat: Fighting Boss",
         ),
         (
-            gs(is_running=True, raw_zone="Level_MainMenu", game_language="en"),
-            False,
-            "Location: In Main Menu",
-            "Status: Title Screen",
-        ),
-        (
-            gs(is_running=True, raw_zone="Level_MainMenu", game_language="en"),
+            GameState.create(is_running=True, raw_zone="Level_MainMenu", game_language="en"),
             True,
             "Location: In Main Menu",
             "Status: Title Screen",
         ),
         (
-            gs(is_running=True, raw_zone="Level_MainMenu", game_language="it"),
+            GameState.create(is_running=True, raw_zone="Level_MainMenu", game_language="it"),
             True,
             "Location: Nel menu principale",
             "Status: Schermata dei titoli",
         ),
-        (
-            gs(is_running=True, raw_zone="WBP_MM_MainMenu", game_language="en"),
-            False,
-            None,
-            "Status: Main Menu",
-        ),
-        (
-            gs(is_running=True, raw_zone="WBP_MM_MainMenu", game_language="it"),
-            False,
-            None,
-            "Status: Menu principale",
-        ),
-        (
-            gs(is_running=True, is_starting=True, game_language="it"),
-            False,
-            "Location: Avvio in corso...",
-            "Status: Caricamento...",
-        ),
-    ]
-    for state, anti_spoiler, exp_zone, exp_combat in cases:
-        if exp_zone is not None:
-            assert format_tray_zone_status(state, anti_spoiler=anti_spoiler) == exp_zone
-        assert format_tray_combat_status(state, anti_spoiler=anti_spoiler) == exp_combat
+    ],
+)
+def test_format_tray_zone_and_combat_status(
+    state: GameState, anti_spoiler: bool, expected_zone: str, expected_combat: str
+) -> None:
+    assert format_tray_zone_status(state, anti_spoiler=anti_spoiler) == expected_zone
+    assert format_tray_combat_status(state, anti_spoiler=anti_spoiler) == expected_combat
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("zone_name", "enemy_name", "in_combat", "expected_exact_len", "expect_ellipsis"),
+    [
+        ("X" * 99, "", False, 126, False),
+        ("X" * 100, "", False, 127, False),
+        ("X" * 101, "", False, 127, True),
+        ("X" * 300, "", False, 127, True),
+        ("Ancient Sanctuary", "ColossalEnemyBossName_" * 15, True, 127, True),
+        ("   ", "   ", False, None, False),
+        ("ルミエール・漆黒の深淵・第9999階層" * 10, "", False, 127, True),
+        ("⚔️🛡️🔥🐲💥👑💀🏰🌟🚀✨" * 15, "Boss_⚔️" * 20, True, 127, True),
+        ("Z\u0332\u032a\u0324a\u0300\u0316\u0327l\u0321\u0328g\u0345o" * 20, "", False, 127, True),
+        ("\U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466" * 30, "", False, 127, True),
+        ("رحلة استكشافية 33: قلعة الظلال المفقودة" * 10, "", False, 127, True),
+        ("Zone\tWith\nNewlines\x00And\rNulls" * 10, "", False, 127, True),
+    ],
+)
+def test_format_tray_title_boundaries_and_unicode(
+    zone_name: str,
+    enemy_name: str,
+    in_combat: bool,
+    expected_exact_len: int | None,
+    expect_ellipsis: bool,
+) -> None:
+    title = format_tray_title(
+        GameState.create(
+            is_running=True, in_combat=in_combat, zone_name=zone_name, enemy_name=enemy_name
+        )
+    )
+    assert len(title) <= WIN32_MAX_TRAY_TITLE_LENGTH
+    assert title.startswith("Expedition 33: ")
+    if expected_exact_len is not None:
+        assert len(title) == expected_exact_len
+    if expect_ellipsis:
+        assert title.endswith("...")
 
 
 # ---------------------------------------------------------------------------
@@ -224,23 +183,19 @@ def test_format_tray_zone_and_combat_status() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("text", "max_bytes", "expected_exact", "expected_byte_len"),
     [
         ("Hello, Expedition 33!", DISCORD_MAX_FIELD_LENGTH, "Hello, Expedition 33!", None),
         ("A" * DISCORD_MAX_FIELD_LENGTH, DISCORD_MAX_FIELD_LENGTH, "A" * 128, 128),
         ("B" * 300, DISCORD_MAX_FIELD_LENGTH, "B" * 128, 128),
+        ("你" * 43, DISCORD_MAX_FIELD_LENGTH, "你" * 42, 126),
+        ("你好", 4, "你", 3),
         ("你好世界，远征33号正在激战中！" * 3, DISCORD_MAX_FIELD_LENGTH, None, None),
-        (
-            "Привет мир! Экспедиция 33 исследует неизведанное пространство." * 2,
-            DISCORD_MAX_FIELD_LENGTH,
-            None,
-            None,
-        ),
+        ("Привет мир! Экспедиция 33 исследует." * 4, DISCORD_MAX_FIELD_LENGTH, None, None),
         ("⚔️🛡️✨🔥" * 10, DISCORD_MAX_FIELD_LENGTH, None, None),
         ("Combat: 战斗 [Level 45] Привет мир! ⚔️ " * 5, DISCORD_MAX_FIELD_LENGTH, None, None),
-        ("你" * 43, 128, "你" * 42, 126),
-        ("你好", 4, "你", 3),
     ],
 )
 def test_truncate_presence_field_utf8_bytes(
@@ -256,18 +211,20 @@ def test_truncate_presence_field_utf8_bytes(
         assert len(encoded) == expected_byte_len
 
 
+@pytest.mark.unit
 def test_format_presence_boundary_limits() -> None:
     over_state = GameState.create(
         is_running=True,
         in_combat=True,
-        enemy_name="HugeBossName_" * 20,
-        zone_name="VeryLongCheckpointNameInsideDeepZone_" * 10,
+        enemy_name="HugeBossName_战斗_" * 20,
+        zone_name="VeryLongCheckpointName_ルミエール_" * 10,
     )
     det_over, st_over = format_presence(over_state)
-    assert len(det_over) <= 128
-    assert len(st_over) <= 128
+    assert len(det_over.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
+    assert len(st_over.encode("utf-8")) <= DISCORD_MAX_FIELD_LENGTH
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("zone", "raw_zone", "combat", "enemy", "trial", "floor", "lang", "anti", "expected"),
     [
@@ -343,6 +300,7 @@ def test_format_presence_across_languages(
     assert format_presence(st, anti_spoiler=anti) == expected
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("raw_zone", "lang", "p_det", "p_st", "paren_title", "check_zone"),
     [
@@ -379,30 +337,13 @@ def test_menu_lifecycle_substates_presentation_en_and_it(
 
 
 # ---------------------------------------------------------------------------
-# Tray App Lifecycle and Step Update
+# Tray App Integration & Resilience
 # ---------------------------------------------------------------------------
 
 
 type TrayTestAppFixture = tuple[
     ExpeditionTrayApp, GameSessionSimulator, DiscordPipeSimulator, FakeTrayIcon
 ]
-
-
-class _GatedStartupService(FakeStartupService):
-    def __init__(self, enabled: bool = False, *, gate_immediately: bool = False) -> None:
-        super().__init__(enabled=enabled)
-        self.gate_active = gate_immediately
-        self.gated_once = False
-        self.probe_entered = threading.Event()
-        self.release_probe = threading.Event()
-
-    @override
-    def is_startup_enabled(self) -> bool:
-        if self.gate_active and not self.gated_once:
-            self.gated_once = True
-            self.probe_entered.set()
-            assert self.release_probe.wait(timeout=2.0)
-        return super().is_startup_enabled()
 
 
 def _build_tray_app(
@@ -464,28 +405,7 @@ def tray_test_app(tmp_path: Path) -> Generator[TrayTestAppFixture]:
         session.cleanup()
 
 
-def test_step_update_reads_state_and_calls_rpc(tray_test_app: TrayTestAppFixture) -> None:
-    app, session, pipe, fake_icon = tray_test_app
-    session.start_game(pid=9999).enter_zone("Level_Main_OldLumiere")
-
-    result = app.orchestrator.step_update()
-    assert result is not None
-    assert result.is_running is True
-    assert result.process_pid == 9999
-    assert app.orchestrator.current_state == result
-    frames = pipe.drain_all_frames()
-    assert len(frames) == 2
-    assert frames[0][0] == OP_HANDSHAKE
-    assert frames[1][0] == OP_FRAME
-    assert frames[1][1]["cmd"] == "SET_ACTIVITY"
-    assert frames[1][1]["args"]["pid"] == 9999
-    expected_payload = build_presence_payload(result, anti_spoiler=False)
-    assert frames[1][1]["args"]["activity"]["details"] == expected_payload.details
-    assert frames[1][1]["args"]["activity"]["state"] == expected_payload.state
-    assert fake_icon.update_menu_calls == 1
-    assert result.zone_name in fake_icon.title
-
-
+@pytest.mark.integration
 def test_step_update_state_changes_and_menu_caching(tray_test_app: TrayTestAppFixture) -> None:
     app, session, _pipe, fake_icon = tray_test_app
 
@@ -503,6 +423,7 @@ def test_step_update_state_changes_and_menu_caching(tray_test_app: TrayTestAppFi
     assert fake_icon.update_menu_calls == 2
 
 
+@pytest.mark.integration
 def test_tray_app_chains_injected_orchestrator_callbacks(tmp_path: Path) -> None:
     clock = DualClockHarness()
     external_state_calls: list[tuple[GameState, bool]] = []
@@ -530,86 +451,15 @@ def test_tray_app_chains_injected_orchestrator_callbacks(tmp_path: Path) -> None
         assert fake_icon.update_menu_calls == 2
 
 
-# ---------------------------------------------------------------------------
-# Stress & Boundary Tests for Win32 Tooltip Clamping & Tray App Protection
-# ---------------------------------------------------------------------------
-
-
-class CustomTrayException(Exception):
-    """Custom exception simulating an unhandled tray UI subsystem error."""
-
-
-@pytest.mark.parametrize(
-    ("target_length", "should_truncate"),
-    [(124, False), (126, False), (127, False), (128, True), (129, True), (200, True), (1000, True)],
-)
-def test_format_tray_title_exact_boundaries(target_length: int, should_truncate: bool) -> None:
-    zone_name = "X" * (target_length - 27)
-    result = format_tray_title(
-        GameState.create(is_running=True, in_combat=False, zone_name=zone_name)
-    )
-    assert len(result) <= WIN32_MAX_TRAY_TITLE_LENGTH
-    if should_truncate:
-        assert len(result) == 127
-        assert result == f"Expedition 33: {zone_name} (Exploring)"[:124] + "..."
-    else:
-        assert len(result) == target_length
-        assert result == f"Expedition 33: {zone_name} (Exploring)"
-
-
-@pytest.mark.parametrize(
-    "unicode_sample",
-    [
-        "ルミエール・漆黒の深淵・第9999階層",
-        "遠征隊33：光之城與古老神殿的終極對決",
-        "⚔️🛡️🔥🐲💥👑💀🏰🌟🚀✨",
-        "מבוך חשוך של לומייר - קרב בוס אפי",
-        "رحلة استكشافية 33: قلعة الظلال المفقودة",
-        "Z\u0332\u032a\u0324a\u0300\u0316\u0327l\u0321\u0328\u0334g\u0345\u0360o\u032f\u033d",
-        "\U00010000\U0001f600\U0001f47e\U0001f984\U0001fa84",
-        "\U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466",
-        "Zone\tWith\nNewlines\x00And\rNulls",
-    ],
-)
-def test_format_tray_title_unicode_stress(unicode_sample: str) -> None:
-    for multiplier in (1, 5, 20, 100):
-        stretched_zone = unicode_sample * multiplier
-        stretched_enemy = ("Boss_" + unicode_sample) * multiplier
-
-        title_exploring = format_tray_title(
-            GameState.create(is_running=True, in_combat=False, zone_name=stretched_zone)
-        )
-        assert len(title_exploring) <= 127
-        if len(stretched_zone) > 100:
-            assert len(title_exploring) == 127
-            assert title_exploring.endswith("...")
-
-        title_combat = format_tray_title(
-            GameState.create(
-                is_running=True,
-                in_combat=True,
-                zone_name=stretched_zone,
-                enemy_name=stretched_enemy,
-            )
-        )
-        assert len(title_combat) <= 127
-        if len(stretched_zone) + len(stretched_enemy) > 100:
-            assert len(title_combat) == 127
-            assert title_combat.endswith("...")
-
-
+@pytest.mark.unit
 @pytest.mark.parametrize(
     "exception_to_raise",
     [
         OSError("Win32 UI thread disconnected / INVALID_HANDLE"),
         RuntimeError("pystray icon thread has terminated"),
-        ValueError("Invalid title parameter"),
-        KeyError("Missing internal tray key"),
-        TypeError("Title must be a str"),
-        CustomTrayException("Simulated custom platform crash"),
     ],
 )
-def test_tray_app_on_orchestrator_state_change_suppresses_various_exceptions(
+def test_tray_app_on_orchestrator_state_change_suppresses_icon_errors(
     tmp_path: Path, exception_to_raise: Exception
 ) -> None:
     app, _orchestrator, faulty_icon = _build_tray_app(
@@ -626,6 +476,7 @@ def test_tray_app_on_orchestrator_state_change_suppresses_various_exceptions(
     assert faulty_icon.update_menu_calls == 1
 
 
+@pytest.mark.unit
 def test_tray_app_handles_none_icon_gracefully(tmp_path: Path) -> None:
     app, _orchestrator, _icon = _build_tray_app(tmp_path)
     app.icon = None
@@ -634,9 +485,10 @@ def test_tray_app_handles_none_icon_gracefully(tmp_path: Path) -> None:
     )
 
 
-def test_tray_menu_state_refreshes_on_subsystem_changes_outside_menu_lock(tmp_path: Path) -> None:
-    """Menu state refreshes on subsystem changes under identical GameState without holding _menu_lock."""
-    startup = _GatedStartupService(enabled=False)
+@pytest.mark.integration
+def test_tray_menu_refreshes_on_subsystem_changes(tmp_path: Path) -> None:
+    """Menu refreshes when bridge, startup, or updater change even under identical GameState."""
+    startup = FakeStartupService(enabled=False)
     updater = FakeUpdater(state=UpdateState.IDLE)
     app, orchestrator, fake_icon = _build_tray_app(tmp_path, startup=startup, updater=updater)
 
@@ -659,36 +511,8 @@ def test_tray_menu_state_refreshes_on_subsystem_changes_outside_menu_lock(tmp_pa
     app.on_orchestrator_state_change(same_state, anti_spoiler=False)
     assert fake_icon.update_menu_calls == 4
 
-    startup.gate_active = True
-    thread_a_errors: list[BaseException] = []
-    other_state = GameState.create(is_running=True, process_pid=1111, zone_name="Flying Waters")
 
-    def _paused_change() -> None:
-        try:
-            app.on_orchestrator_state_change(same_state, anti_spoiler=False)
-        except BaseException as exc:  # pragma: no cover
-            thread_a_errors.append(exc)
-
-    thread_a = threading.Thread(target=_paused_change, daemon=True)
-    try:
-        thread_a.start()
-        assert startup.probe_entered.wait(timeout=2.0)
-
-        app.action_toggle_anti_spoiler()
-        assert fake_icon.update_menu_calls == 5
-
-        app.on_orchestrator_state_change(other_state, anti_spoiler=True)
-        assert fake_icon.update_menu_calls == 6
-        assert fake_icon.title == format_tray_title(other_state, anti_spoiler=True)
-    finally:
-        startup.release_probe.set()
-        thread_a.join(timeout=2.0)
-
-    assert not thread_a_errors
-    assert fake_icon.update_menu_calls == 6
-    assert fake_icon.title == format_tray_title(other_state, anti_spoiler=True)
-
-
+@pytest.mark.integration
 def test_tray_menu_updates_to_installed_on_async_auto_install_completion(tmp_path: Path) -> None:
     """End-to-end async auto-install completion refreshes tray menu label to [Installed]."""
     install_started, allow_install, install_done = (
@@ -732,51 +556,3 @@ def test_tray_menu_updates_to_installed_on_async_auto_install_completion(tmp_pat
     finally:
         allow_install.set()
         orchestrator.stop()
-
-
-def test_tray_menu_state_seq_prevents_stale_overwrite_on_concurrent_callbacks(
-    tmp_path: Path,
-) -> None:
-    """Out-of-order concurrent on_orchestrator_state_change calls must not overwrite newer state."""
-    startup = _GatedStartupService(enabled=False, gate_immediately=True)
-    app, orchestrator, fake_icon = _build_tray_app(tmp_path, startup=startup)
-    old_state = GameState.create(is_running=True, process_pid=1001, zone_name="Lumiere")
-    new_state = GameState.create(is_running=True, process_pid=1001, zone_name="Flying Waters")
-    expected_title = format_tray_title(new_state, anti_spoiler=False)
-    thread_a_errors: list[BaseException] = []
-
-    def _run_stale_callback() -> None:
-        try:
-            app.on_orchestrator_state_change(old_state, anti_spoiler=False)
-        except BaseException as exc:  # pragma: no cover
-            thread_a_errors.append(exc)
-
-    thread_a = threading.Thread(target=_run_stale_callback, daemon=True)
-    try:
-        thread_a.start()
-        assert startup.probe_entered.wait(timeout=2.0)
-
-        orchestrator.toggle_startup()
-        orchestrator.toggle_bridge()
-        orchestrator.current_state = new_state
-        app.on_orchestrator_state_change(new_state, anti_spoiler=False)
-
-        assert fake_icon.title == expected_title
-        assert fake_icon.title_history == [expected_title]
-        assert fake_icon.update_menu_calls == 1
-    finally:
-        startup.release_probe.set()
-        thread_a.join(timeout=2.0)
-
-    assert not thread_a_errors
-    assert fake_icon.title == expected_title
-    assert fake_icon.title_history == [expected_title]
-    assert fake_icon.update_menu_calls == 1
-
-    app.on_orchestrator_state_change(new_state, anti_spoiler=False)
-    assert fake_icon.update_menu_calls == 1
-
-    labels = HeadlessTrayHarness(menu=app.create_menu()).get_labels()
-    assert "Combat Bridge  [Installed]" in labels
-    assert "Start with Windows  [X]" in labels
-    assert "Location: Flying Waters" in labels

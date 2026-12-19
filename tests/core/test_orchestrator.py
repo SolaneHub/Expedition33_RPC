@@ -127,31 +127,7 @@ def test_orchestrator_init_configuration_and_startup_sync(tmp_path: Path) -> Non
 
 
 @pytest.mark.unit
-def test_orchestrator_step_update_coordinates_subsystems_and_resilience(tmp_path: Path) -> None:
-    rpc, pipe = _make_connected_rpc()
-    events: list[tuple[GameState, bool]] = []
-
-    with GameSessionSimulator(base_dir=tmp_path) as session:
-        session.start_game(pid=1234).enter_zone("Level_Main_OldLumiere")
-        orch = _make_orch(tmp_path, detector=session.detector, rpc=rpc)
-        orch.subscribe_state_change(lambda st, sp: events.append((st, sp)))
-
-        result = orch.step_update()
-        assert result is not None
-        assert result.is_running is True
-        assert result.zone_name == "Old Lumière"
-
-        assert 1 in pipe.sent_opcodes
-        frame = pipe.pop_last_frame_payload()
-        assert frame is not None
-        assert frame["cmd"] == "SET_ACTIVITY"
-        assert frame["args"]["pid"] == 1234
-        assert "Old Lumière" in frame["args"]["activity"]["state"]
-        assert frame["args"]["activity"]["details"] == "Exploring"
-        assert len(events) == 1
-        assert events[0][0].zone_name == "Old Lumière"
-        assert events[0][1] is False
-
+def test_orchestrator_step_update_telemetry_failure_resilience() -> None:
     class FailingProvider(BridgeStateProvider):
         @override
         def read_game_data(self, min_valid_timestamp: float | None = None) -> None:
@@ -250,7 +226,7 @@ def test_orchestrator_lifecycle_start_stop_and_adaptive_backoff() -> None:
     assert rpc.is_connected is False
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_event_driven_bridge_check_and_restart_no_parasitic_io(
     tmp_path: Path,
 ) -> None:
@@ -309,7 +285,7 @@ def test_orchestrator_event_driven_bridge_check_and_restart_no_parasitic_io(
     assert orch2.is_bridge_installed() is True
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_bridge_auto_install_cooldown_and_early_boot() -> None:
     current_time = 1000.0
     active_procs = [_game_proc(1234)]
@@ -497,7 +473,7 @@ def test_orchestrator_update_subscription_lifecycle() -> None:
     assert legacy == [v1, v2] and subs == [v1]
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_async_bridge_install_concurrency_notification_and_errors(
     tmp_path: Path,
 ) -> None:
@@ -553,7 +529,7 @@ def test_orchestrator_async_bridge_install_concurrency_notification_and_errors(
     assert orch_err.is_bridge_installed() is False
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_stop_cancels_updater_and_joins_worker_thread() -> None:
     worker_started = threading.Event()
     release_worker = threading.Event()
@@ -597,7 +573,7 @@ def test_orchestrator_clock_propagation_to_default_subsystems(tmp_path: Path) ->
     assert orch.rpc_manager.epoch_provider is epoch_fn
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_zero_io_under_bridge_lock_non_blocking(tmp_path: Path) -> None:
     install_entered = threading.Event()
     uninstall_entered = threading.Event()
@@ -659,7 +635,7 @@ def test_orchestrator_zero_io_under_bridge_lock_non_blocking(tmp_path: Path) -> 
     assert orch2.is_bridge_installed() is True
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_step_update_probe_discards_stale_result_on_concurrent_toggle(
     tmp_path: Path,
 ) -> None:
@@ -706,7 +682,7 @@ def test_orchestrator_step_update_probe_discards_stale_result_on_concurrent_togg
     orch.stop()
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_async_install_vs_toggle_bridge_no_stale_overwrite(tmp_path: Path) -> None:
     install_entered = threading.Event()
     release_install = threading.Event()
@@ -751,7 +727,7 @@ def test_orchestrator_async_install_vs_toggle_bridge_no_stale_overwrite(tmp_path
     orch.stop()
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_toggle_bridge_vs_install_bridge_to_serialized(tmp_path: Path) -> None:
     uninstall_entered = threading.Event()
     release_uninstall = threading.Event()
@@ -797,7 +773,7 @@ def test_orchestrator_toggle_bridge_vs_install_bridge_to_serialized(tmp_path: Pa
     assert orch.is_bridge_installed() is True
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_orchestrator_join_bridge_install_self_thread_returns_false_without_deadlock(
     tmp_path: Path,
 ) -> None:

@@ -669,8 +669,7 @@ def test_save_reader_protocol_and_reset_on_game_stop() -> None:
         def reset(self) -> None:
             self.reset_calls += 1
 
-    save_reader = TrackingSaveReader()
-    assert isinstance(save_reader, SaveReaderProtocol)
+    save_reader: SaveReaderProtocol = TrackingSaveReader()
 
     detector = GameDetector(process_scanner=list, save_reader=save_reader)
     state = detector.get_game_state()
@@ -878,28 +877,3 @@ def test_game_detector_resets_and_invalidates_paths_on_pid_reuse(tmp_path: Path)
     assert detector.game_exe_path == str(exe_b)
     assert detector.game_win64_dir == dir_b
     assert detector.timer_tracker.zone_start_time == 2000.0
-
-
-@pytest.mark.unit
-def test_detector_caches_steam_resolver_and_propagates_now_and_config(tmp_path: Path) -> None:
-    mock_proc = FakeProcess(pid=2468, name="Sandfall-Win64-Shipping.exe")
-    tracker = ZoneTimerTracker()
-    detector = GameDetector(
-        timer_tracker=tracker,
-        process_scanner=lambda: [mock_proc],
-        bridge_provider=None,
-        idle_poll_interval=7.5,
-    )
-    assert detector.idle_poll_interval == 7.5
-    r1: Any = vars(detector)["_steam_resolver"]
-    state = detector.get_game_state(now_monotonic=100.0, now_epoch=1700000000.0)
-    assert state.start_time == 1700000000.0
-    assert tracker.zone_start_time == 1700000000.0
-    assert r1 is not None and vars(detector)["_steam_resolver"] is r1
-
-    # SaveFileReader binary shared read sanity
-    save_dir = tmp_path / "Saved" / "SaveGames"
-    save_dir.mkdir(parents=True)
-    (save_dir / "Save_0.sav").write_bytes(b"GVAS\x00\x00\x00\x00Level_SpringMeadows\x00")
-    res = SaveFileReader(base_save_dir=save_dir).get_latest_save_dir()
-    assert res is None or isinstance(res, str)

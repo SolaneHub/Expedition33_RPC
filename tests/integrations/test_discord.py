@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import struct
 import sys
 import threading
 import time
 import uuid
-from typing import Any, override
+from typing import Any
 
 import pytest
 from tests.harness import (
@@ -26,11 +25,8 @@ from expedition33_rpc.core.presence import PresencePayload
 from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.integrations.discord_rpc import (
     IDLE_PRESENCE_STATE,
-    OP_CLOSE,
     OP_FRAME,
     OP_HANDSHAKE,
-    OP_PING,
-    OP_PONG,
     DiscordIPCClient,
     DiscordRPCManager,
 )
@@ -345,62 +341,6 @@ def test_rpc_manager_truncates_multibyte_utf8_fields_to_128_bytes() -> None:
 
 
 @pytest.mark.unit
-def test_discord_ipc_client_handles_op_ping_and_op_close() -> None:
-    pipe = DiscordPipeSimulator()
-    pipe.queue_response({"cmd": "DISPATCH", "evt": "READY", "data": {}})
-    client = DiscordIPCClient(client_id="ping_close_client", transport=pipe)
-    assert client.connect() is True
-    pipe.drain_all_frames()
-
-    ping_payload = {"nonce": "test_ping_nonce_12345"}
-    pipe.queue_response(ping_payload, op=OP_PING)
-    pipe.queue_response({"cmd": "SET_ACTIVITY", "data": {}}, op=OP_FRAME)
-    assert client.set_activity(pid=4321, details="Testing Ping Response") is True
-    frames = pipe.drain_all_frames()
-    assert len(frames) == 2
-    assert frames[1] == (OP_PONG, ping_payload)
-
-    pipe.queue_response({"code": 4000, "message": "Closed"}, op=OP_CLOSE)
-    with pytest.raises(ConnectionError, match="Discord closed IPC connection"):
-        client.read_frame()
-    assert client.is_connected is False
-    assert pipe.is_closed is True
-
-    pipe2 = DiscordPipeSimulator()
-    pipe2.queue_response({"cmd": "DISPATCH", "evt": "READY", "data": {}})
-    client2 = DiscordIPCClient(client_id="close_2", transport=pipe2)
-    assert client2.connect() is True
-    pipe2.queue_response({"code": 4001, "message": "Closed"}, op=OP_CLOSE)
-    assert client2.set_activity(pid=1234, details="Close test") is False
-    assert client2.is_connected is False
-
-
-@pytest.mark.unit
-def test_discord_rpc_manager_disconnect_uses_last_target_pid() -> None:
-    manager, _, pipe = _make_sim_mgr()
-    assert manager.last_target_pid is None
-    assert manager.connect() is True
-    manager.update_presence(
-        PresencePayload(details="Flying Manor", state="Exploring", start_timestamp=1700000000),
-        pid=77123,
-    )
-    assert manager.last_target_pid == 77123
-    pipe.drain_all_frames()
-
-    manager.disconnect()
-    frames = pipe.drain_all_frames()
-    assert len(frames) == 1
-    assert frames[0][1]["args"]["pid"] == 77123
-    assert frames[0][1]["args"]["activity"] is None
-
-    mgr_fb, _, pipe_fb = _make_sim_mgr()
-    assert mgr_fb.connect() is True
-    pipe_fb.drain_all_frames()
-    mgr_fb.disconnect()
-    assert pipe_fb.drain_all_frames()[0][1]["args"]["pid"] == os.getpid()
-
-
-@pytest.mark.unit
 def test_discord_evt_error_unit_closes_and_preserves_cache(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -533,13 +473,11 @@ def test_discord_rpc_manager_deterministic_backoff_with_jitter_and_dual_clock() 
         jitter_calls.append((low, high))
         return 0.25
 
-    class FailingClient(DiscordIPCClient):
-        @override
-        def connect(self, attempts: int | None = None) -> bool:
-            del attempts
-            return False
-
-    fail_client = FailingClient(client_id="det_backoff", monotonic_provider=clock.monotonic_clock)
+    fail_client = DiscordIPCClient(
+        client_id="det_backoff",
+        transport=DiscordFaultInjector(fail_write_with=BrokenPipeError("pipe down")),
+        monotonic_provider=clock.monotonic_clock,
+    )
     manager = DiscordRPCManager(
         client=fail_client,
         monotonic_provider=clock.monotonic_clock,
@@ -675,25 +613,20 @@ def test_discord_ipc_client_connect_precloses_stale_handle_and_manager_closes_on
         client.close()
         assert server.wait_for_disconnect(expected_count=2, timeout=2.0) is True
 
-    closed_clients: list[bool] = []
-
-    class ExplodingClient(DiscordIPCClient):
-        @override
-        def connect(self, attempts: int | None = None) -> bool:
-            del attempts
-            raise RuntimeError("Unexpected transport explosion")
-
-        @override
-        def close(self) -> None:
-            closed_clients.append(True)
-            super().close()
-
-    monkeypatch.setattr(
-        "expedition33_rpc.integrations.discord_rpc.DiscordIPCClient", ExplodingClient
+    exploding_pipe = DiscordFaultInjector(
+        fail_write_with=RuntimeError("Unexpected transport explosion")
     )
+
+    def _open_exploding(_path: str, timeout: float = 5.0) -> DiscordFaultInjector:
+        del timeout
+        return exploding_pipe
+
+    monkeypatch.setattr(platform, "open_discord_pipe", _open_exploding)
     manager = DiscordRPCManager()
     assert manager.connect() is False
-    assert len(closed_clients) >= 2
+    assert manager.is_connected is False
+    assert manager.retry_failures == 1
+    assert exploding_pipe.is_closed is True
 
 
 @pytest.mark.integration

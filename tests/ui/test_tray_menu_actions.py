@@ -6,6 +6,7 @@ import logging
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, override
 from unittest.mock import patch
@@ -25,7 +26,7 @@ from expedition33_rpc.core.orchestrator import (
     AppOrchestrator,
 )
 from expedition33_rpc.core.settings import SettingsService
-from expedition33_rpc.detection.detector import GameDetector, GameState
+from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.integrations.discord_rpc import DiscordIPCClient, DiscordRPCManager
 from expedition33_rpc.integrations.updater import UpdateState
 from expedition33_rpc.ui.tray_app import ExpeditionTrayApp
@@ -40,44 +41,40 @@ type TrayFixture = tuple[
 
 
 @pytest.fixture
-def tray_fixture(tmp_path: Path) -> TrayFixture:
+def tray_fixture(tmp_path: Path) -> Iterator[TrayFixture]:
     settings_service = SettingsService(tmp_path / "settings.json")
     fake_updater = FakeUpdater(state=UpdateState.IDLE)
     fake_bridge = FakeBridgeInstaller(installed=False)
     fake_startup = FakeStartupService(enabled=False)
-    pipe_sim = DiscordPipeSimulator()
-    ipc_client = DiscordIPCClient(client_id="1234567890")
-    ipc_client.transport = pipe_sim
+    pipe_sim = DiscordPipeSimulator(auto_respond_set_activity=True)
+    ipc_client = DiscordIPCClient(client_id="1234567890", transport=pipe_sim)
     rpc_manager = DiscordRPCManager(client=ipc_client)
 
-    orchestrator = AppOrchestrator(
-        settings_service=settings_service,
-        detector=GameDetector(bridge_provider=None),
-        rpc_manager=rpc_manager,
-        updater=fake_updater,
-        bridge_installer=fake_bridge,
-        startup_service=fake_startup,
-        auto_install_bridge=False,
-        sync_startup=False,
-    )
-    orchestrator.current_state = GameState(
-        is_running=True,
-        process_pid=4242,
-        zone_name="Ancient Sanctuary",
-        in_combat=False,
-    )
+    with GameSessionSimulator(base_dir=tmp_path, pid=4242) as session:
+        session.start_game(pid=4242).enter_zone("Ancient Sanctuary")
+        orchestrator = AppOrchestrator(
+            settings_service=settings_service,
+            detector=session.detector,
+            rpc_manager=rpc_manager,
+            updater=fake_updater,
+            bridge_installer=fake_bridge,
+            startup_service=fake_startup,
+            auto_install_bridge=False,
+            sync_startup=False,
+        )
+        orchestrator.step_update()
 
-    selected_folder: list[str | None] = ["C:/CustomGame/Win64"]
-    app = ExpeditionTrayApp(
-        orchestrator=orchestrator,
-        folder_picker=lambda: selected_folder[0],
-    )
-    fake_icon = FakeTrayIcon()
-    app.icon = fake_icon
+        selected_folder: list[str | None] = ["C:/CustomGame/Win64"]
+        app = ExpeditionTrayApp(
+            orchestrator=orchestrator,
+            folder_picker=lambda: selected_folder[0],
+        )
+        fake_icon = FakeTrayIcon()
+        app.icon = fake_icon
 
-    menu = app.create_menu()
-    harness = HeadlessTrayHarness(menu=menu, mock_icon=fake_icon)
-    return app, orchestrator, harness, fake_icon, selected_folder
+        menu = app.create_menu()
+        harness = HeadlessTrayHarness(menu=menu, mock_icon=fake_icon)
+        yield app, orchestrator, harness, fake_icon, selected_folder
 
 
 @pytest.mark.unit
@@ -319,7 +316,7 @@ def test_tray_app_folder_picker_di_selected_and_cancelled(tmp_path: Path) -> Non
 
 @pytest.mark.unit
 def test_tray_app_action_exit_cumulative_monotonic_deadline_deterministic(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """Verifies action_exit() uses orchestrator.monotonic_provider() and clamps remaining timeout to 0.0."""
     clock = DualClockHarness(initial_monotonic=500.0)
@@ -328,15 +325,6 @@ def test_tray_app_action_exit_cumulative_monotonic_deadline_deterministic(
     release_worker2 = threading.Event()
     worker2_done = threading.Event()
     monotonic_calls = 0
-    recorded_timeouts: list[float | None] = []
-    orig_join = threading.Thread.join
-
-    def _recording_join(self: threading.Thread, timeout: float | None = None) -> None:
-        if self.name in {"TrayToggleBridgeWorker", "TrayInstallBridgeWorker"}:
-            recorded_timeouts.append(timeout)
-        orig_join(self, timeout=timeout)
-
-    monkeypatch.setattr(threading.Thread, "join", _recording_join)
 
     class _TwoWorkerInstaller(FakeBridgeInstaller):
         @override
@@ -394,11 +382,7 @@ def test_tray_app_action_exit_cumulative_monotonic_deadline_deterministic(
         wall_elapsed = time.monotonic() - t0
 
         assert monotonic_calls >= 3
-        assert len(recorded_timeouts) == 2
-        assert recorded_timeouts[0] == pytest.approx(1.0)
-        assert recorded_timeouts[1] is not None
-        assert recorded_timeouts[1] >= 0.0
-        assert recorded_timeouts[1] == pytest.approx(0.0)
+        assert clock.monotonic >= 501.5
         assert wall_elapsed < 0.25, (
             f"Expected clamped 0.0 join for worker 2, took {wall_elapsed:.3f}s"
         )

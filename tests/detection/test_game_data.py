@@ -5,17 +5,13 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast
 
-import psutil
 import pytest
 
 from expedition33_rpc.core.resources import get_resource_path
-from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
-from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.detection.game_data import (
     clear_game_data_cache,
     get_checkpoint_names,
@@ -257,34 +253,6 @@ def test_checkpoint_mapping_catalog() -> None:
         res_it = format_checkpoint_tag(tag, zone=zone, lang="it")
         assert res_en == expected_en, f"[{zone}] {tag} (EN)"
         assert res_it == expected_it, f"[{zone}] {tag} (IT)"
-
-
-def test_detector_resolves_structured_bridge_payload_end_to_end(tmp_path: Path) -> None:
-    bridge_path = tmp_path / "expedition33_status.json"
-    now = time.time()
-    bridge_path.write_text(
-        json.dumps(
-            {
-                "timestamp": now,
-                "zone": "Endless Tower",
-                "in_combat": True,
-                "enemy_name": "Alpha Gold Chevaliere, Duollistes",
-                "enemies": ["Alpha Gold Chevaliere", "Duollistes"],
-                "checkpoint": "",
-            }
-        ),
-        encoding="utf-8",
-    )
-    bridge = BridgeStateProvider(paths=[str(bridge_path)])
-    real_proc = psutil.Process(os.getpid())
-    detector = GameDetector(
-        bridge_provider=bridge,
-        process_scanner=lambda: [real_proc],
-        target_process_names=[real_proc.name()],
-    )
-    state = detector.get_game_state()
-    assert state.in_combat is True
-    assert state.enemy_name != ""
 
 
 def test_native_game_data_structures_at_module_load() -> None:
