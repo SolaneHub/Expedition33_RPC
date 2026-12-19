@@ -57,7 +57,7 @@ def test_tier_step_hierarchy_commands_and_slas() -> None:
     assert (len(fast_steps), len(pr_steps), len(release_steps)) == (4, 5, 7)
 
     for tier_steps, expected_expr in [
-        (fast_steps, "unit"),
+        (fast_steps, "unit or integration"),
         (pr_steps, "unit or integration"),
         (release_steps, "unit or integration or ci"),
         (soak_steps, "soak"),

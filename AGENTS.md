@@ -7,8 +7,8 @@ Imperative directives for LLMs and developers modifying this codebase. Zero ambi
 Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push unverified code.
 
 - **4-Tier Verification Matrix (`tools/run_matrix.py`)**:
-  - `uv run python tools/run_matrix.py --tier fast` *(SLA < 5.0s: lint, format, pyright, unit)*
-  - `uv run python tools/run_matrix.py --tier pr` *(SLA < 8.0s: fast + integration + `build_bridge_zip.py --check`)*
+  - `uv run python tools/run_matrix.py --tier fast` *(SLA < 5.0s: lint, format, pyright, unit + integration)*
+  - `uv run python tools/run_matrix.py --tier pr` *(SLA < 8.0s: fast + `build_bridge_zip.py --check`)*
   - `uv run python tools/run_matrix.py --tier release` *(SLA < 25.0s: pr + CI tests + game_data + smoke)*
   - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: soak tests + save reader dormancy)*
   - Add `--strict-sla` to fail the run if any tier exceeds its SLA budget.

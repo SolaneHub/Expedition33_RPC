@@ -1,8 +1,8 @@
 """Cross-OS 4-tier verification matrix orchestrator for Expedition33_RPC.
 
 Supports four execution granularities:
-- fast:    Ruff lint/format, Pyright, unit tests (SLA < 5.0s)
-- pr:      fast + integration tests + bridge zip check (SLA < 8.0s)
+- fast:    Ruff lint/format, Pyright, unit & integration tests (SLA < 5.0s)
+- pr:      fast + bridge zip check (SLA < 8.0s)
 - release: pr + ci tests + game_data + smoke test (SLA < 25.0s)
 - soak:    soak tests including save reader dormancy verification (no strict SLA)
 """
@@ -118,7 +118,10 @@ def get_steps_for_tier(tier: TierName) -> list[MatrixStep]:
     """Return the ordered list of MatrixStep objects for the given tier."""
     match tier:
         case "fast":
-            return [*_COMMON_CHECKS, _pytest_step("Unit Tests", "unit")]
+            return [
+                *_COMMON_CHECKS,
+                _pytest_step("Unit & Integration Tests", "unit or integration"),
+            ]
         case "pr":
             return [
                 *_COMMON_CHECKS,
