@@ -12,8 +12,8 @@ from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
 
 @pytest.mark.unit
 def test_save_file_reader_implements_protocol() -> None:
-    reader = SaveFileReader()
-    assert isinstance(reader, SaveReaderProtocol)
+    reader: SaveReaderProtocol = SaveFileReader()
+    reader.reset()
 
 
 @pytest.mark.unit

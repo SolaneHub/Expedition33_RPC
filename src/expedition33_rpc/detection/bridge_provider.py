@@ -4,7 +4,7 @@ import json
 import os
 import time
 from collections.abc import Callable
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import Any, Protocol, cast
 
 from expedition33_rpc.core.platform import read_file_shared_text as _read_file_shared_text
 from expedition33_rpc.detection.game_data import TowerTrial
@@ -13,7 +13,6 @@ from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
 type RawGameData = dict[str, Any]
 
 
-@runtime_checkable
 class BridgeProviderProtocol(Protocol):
     """Protocol for bridge telemetry providers."""
 

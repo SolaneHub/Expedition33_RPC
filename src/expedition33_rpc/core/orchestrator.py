@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Protocol
 
 import expedition33_rpc.core.startup as startup
 import expedition33_rpc.integrations.bridge_installer as bridge_installer_module
@@ -24,7 +24,6 @@ from expedition33_rpc.integrations.updater import AppUpdater, UpdateInfo, Update
 logger = logging.getLogger(__name__)
 
 
-@runtime_checkable
 class BridgeInstallerProtocol(Protocol):
     """Protocol defining the bridge installer operations."""
 
@@ -42,7 +41,6 @@ class BridgeInstallerProtocol(Protocol):
     def uninstall_bridge(self, win64_dir: Path | str | None = None) -> tuple[bool, str]: ...
 
 
-@runtime_checkable
 class StartupProtocol(Protocol):
     """Protocol defining Windows autostart management operations."""
 
@@ -67,7 +65,6 @@ class OrchestratorStatus:
     updater_status: str
 
 
-@runtime_checkable
 class UpdaterProtocol(Protocol):
     """Protocol defining update checker lifecycle and status operations."""
 

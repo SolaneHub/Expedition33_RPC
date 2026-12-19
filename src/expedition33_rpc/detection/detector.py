@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import psutil
 
@@ -33,7 +33,6 @@ from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
 from expedition33_rpc.detection.timer_tracker import ZoneTimerTracker
 
 
-@runtime_checkable
 class SaveReaderProtocol(Protocol):
     """Protocol for optional save file reader implementations."""
 
@@ -42,7 +41,6 @@ class SaveReaderProtocol(Protocol):
     def reset(self) -> None: ...
 
 
-@runtime_checkable
 class ProcessLike(Protocol):
     """Static protocol decoupling process enumeration from concrete psutil instances."""
 
