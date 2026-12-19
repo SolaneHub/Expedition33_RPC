@@ -22,7 +22,7 @@ wheels = [
 
 [[package]]
 name = "expedition33-discord-rpc"
-version = "2.9.1"
+version = "2.9.2"
 source = { editable = "." }
 dependencies = [
     { name = "pillow" },
