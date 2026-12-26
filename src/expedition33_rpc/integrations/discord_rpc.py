@@ -120,7 +120,6 @@ class DiscordIPCClient:
         transport: IPCTransport | None = None,
         timeout: float = 2.0,
         monotonic_provider: Callable[[], float] | None = None,
-        sleeper: Callable[[float], None] | None = None,
         is_stopping: Callable[[], bool] | None = None,
     ):
         self.client_id = client_id
@@ -130,7 +129,6 @@ class DiscordIPCClient:
         self.monotonic_provider: Callable[[], float] = (
             monotonic_provider if monotonic_provider is not None else time.monotonic
         )
-        self._sleeper: Callable[[float], None] = sleeper if sleeper is not None else time.sleep
         self._is_stopping: Callable[[], bool] | None = is_stopping
         self._pipe: IPCTransport | BinaryIO | None = None
         self._sock: Any = None
@@ -319,7 +317,7 @@ class DiscordIPCClient:
                 if attempt < num_attempts - 1:
                     if self._is_stopping is not None and self._is_stopping():
                         return False
-                    self._sleeper(0.025)
+                    time.sleep(0.025)
 
         return False
 

@@ -162,21 +162,15 @@ def test_process_discovery_caching_stop_and_pid_reuse() -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("proc_name", "target_names"),
+    "proc_name",
     [
-        ("Sandfall-WinGDK-Shipping.exe", None),
-        ("MyCustomGame.exe", "mycustomgame.exe"),
-        ("GameVariantB.exe", ["gamevarianta.exe", "gamevariantb.exe"]),
+        "Sandfall-WinGDK-Shipping.exe",
+        "Sandfall-Win64-Shipping.exe",
     ],
 )
-def test_detector_target_process_names(
-    proc_name: str, target_names: str | list[str] | None
-) -> None:
+def test_detector_target_process_names(proc_name: str) -> None:
     proc = FakeProcess(pid=7777, name=proc_name)
-    kwargs: dict[str, Any] = {"process_scanner": lambda: [proc], "bridge_provider": None}
-    if target_names is not None:
-        kwargs["target_process_names"] = target_names
-    detector = GameDetector(**kwargs)
+    detector = GameDetector(process_scanner=lambda: [proc], bridge_provider=None)
     state = detector.get_game_state()
     assert state.is_running is True
     assert state.process_pid == 7777

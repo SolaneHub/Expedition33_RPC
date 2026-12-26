@@ -201,13 +201,11 @@ class GameDetector:
         timer_tracker: ZoneTimerTracker | None = None,
         bridge_provider: BridgeProviderProtocol | None = None,
         process_scanner: Callable[[], Iterable[ProcessLike]] | None = None,
-        target_process_names: Iterable[str] | str | None = None,
         game_user_settings_path: Path | str | None = None,
         idle_poll_interval: float = 5.0,
         monotonic_provider: Callable[[], float] | None = None,
         epoch_provider: Callable[[], float] | None = None,
         save_reader: SaveReaderProtocol | None = None,
-        steam_resolver: SteamCompatResolver | None = None,
     ):
         self.cached_pid: int | None = None
         self._cached_create_time: float | None = None
@@ -225,15 +223,7 @@ class GameDetector:
             epoch_provider if epoch_provider is not None else time.time
         )
         self._last_process_scan_time: float = -float("inf")
-        resolved_names: list[str] = []
-        if target_process_names is not None:
-            if isinstance(target_process_names, str):
-                resolved_names.append(target_process_names.strip().lower())
-            else:
-                resolved_names.extend(n.strip().lower() for n in target_process_names if n.strip())
-        else:
-            resolved_names.extend(get_target_process_names())
-        self.target_process_names: frozenset[str] = frozenset(resolved_names)
+        self.target_process_names: frozenset[str] = frozenset(get_target_process_names())
 
         # Components
         self.timer_tracker = timer_tracker if timer_tracker is not None else ZoneTimerTracker()
@@ -242,9 +232,7 @@ class GameDetector:
         # Telemetry Provider (Bridge IPC)
         self.bridge_provider: BridgeProviderProtocol | None = bridge_provider
         self.save_reader: SaveReaderProtocol | None = save_reader
-        self._steam_resolver: SteamCompatResolver = (
-            steam_resolver if steam_resolver is not None else SteamCompatResolver()
-        )
+        self._steam_resolver: SteamCompatResolver = SteamCompatResolver()
         self._language_reader = GameLanguageReader(
             steam_resolver=self._steam_resolver,
             monotonic_provider=self.monotonic_provider,
