@@ -343,8 +343,13 @@ def test_game_state_immutability_and_replace() -> None:
 @pytest.mark.integration
 def test_bridge_provider_concurrent_writer_resilience(tmp_path: Path) -> None:
     bridge_path = tmp_path / "expedition33_status.json"
+    bridge_path.write_text(
+        json.dumps({"timestamp": time.time(), "zone": "Zone_0", "in_combat": False}),
+        encoding="utf-8",
+    )
     provider = BridgeStateProvider(paths=[str(bridge_path)])
 
+    ready = threading.Event()
     stop = threading.Event()
     stats = {"success": 0, "failure": 0}
 
@@ -357,10 +362,12 @@ def test_bridge_provider_concurrent_writer_resilience(tmp_path: Path) -> None:
                     json.dumps({"timestamp": time.time(), "zone": f"Zone_{i}", "in_combat": False}),
                     encoding="utf-8",
                 )
+            ready.set()
             time.sleep(0.015)
 
     t = threading.Thread(target=writer, daemon=True)
     t.start()
+    assert ready.wait(timeout=2.0), "Writer thread failed to start in time"
     for _ in range(25):
         if provider.read_bridge_status() is None:
             stats["failure"] += 1
