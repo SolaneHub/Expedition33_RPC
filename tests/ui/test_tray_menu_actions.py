@@ -393,7 +393,7 @@ def test_tray_app_action_exit_cumulative_monotonic_deadline_deterministic(
         worker2_done.wait(timeout=2.0)
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_tray_app_action_exit_cumulative_deadline_real_threads(tmp_path: Path) -> None:
     """Verifies action_exit() bounds total join wait across 2 blocked workers to ~0.20s (not 2*0.20s)."""
     worker1_started = threading.Event()

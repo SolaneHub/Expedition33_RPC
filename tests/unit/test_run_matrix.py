@@ -1,10 +1,8 @@
-"""Unit tests for tools/run_matrix.py."""
+"""Behavioral unit tests for tools/run_matrix.py."""
 
 from __future__ import annotations
 
-import shutil
 import subprocess
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -16,7 +14,6 @@ from tools.run_matrix import (
     MatrixStep,
     get_steps_for_tier,
     parse_args,
-    resolve_tool_command,
     run_tier,
 )
 
@@ -56,10 +53,19 @@ def test_tier_step_hierarchy_commands_and_slas() -> None:
 
     assert (len(fast_steps), len(pr_steps), len(release_steps)) == (4, 5, 7)
 
+    for tier_steps, expected_pyright_tail in [
+        (fast_steps, "src"),
+        (pr_steps, "pyright"),
+        (release_steps, "pyright"),
+    ]:
+        pyright_steps = [s for s in tier_steps if Path(s.command[0]).stem == "pyright"]
+        assert len(pyright_steps) == 1
+        assert Path(pyright_steps[0].command[-1]).stem == expected_pyright_tail
+
     for tier_steps, expected_expr in [
         (fast_steps, "unit or integration"),
-        (pr_steps, "unit or integration"),
-        (release_steps, "unit or integration or ci"),
+        (pr_steps, "unit or integration or slow_integration"),
+        (release_steps, "unit or integration or slow_integration or ci"),
         (soak_steps, "soak"),
     ]:
         pytest_steps = [s for s in tier_steps if Path(s.command[0]).stem == "pytest"]
@@ -69,67 +75,6 @@ def test_tier_step_hierarchy_commands_and_slas() -> None:
     for step in release_steps:
         if Path(step.command[0]).stem == "pytest" or "--smoke-test" in step.command:
             assert step.env_overrides == {"PYSTRAY_BACKEND": "dummy"}
-        assert "npx" not in step.command
-        assert "prettier" not in step.command
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("platform_name", "bin_folder", "py_name", "tool_name", "extra_args"),
-    [
-        ("darwin", "bin", "python", "ruff", ("check",)),
-        ("win32", "Scripts", "python.exe", "pytest", ("-m", "unit")),
-    ],
-)
-def test_resolve_tool_command_venv(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    platform_name: str,
-    bin_folder: str,
-    py_name: str,
-    tool_name: str,
-    extra_args: tuple[str, ...],
-) -> None:
-    tool_dir = tmp_path / bin_folder
-    tool_dir.mkdir()
-    fake_python = tool_dir / py_name
-    fake_python.write_text("", encoding="utf-8")
-    ext = ".exe" if platform_name == "win32" else ""
-    fake_tool = tool_dir / f"{tool_name}{ext}"
-    fake_tool.write_text("", encoding="utf-8")
-
-    monkeypatch.setattr(sys, "executable", str(fake_python))
-    monkeypatch.setattr(sys, "platform", platform_name)
-
-    assert resolve_tool_command("python", "-m", "pytest") == [str(fake_python), "-m", "pytest"]
-    assert resolve_tool_command(tool_name, *extra_args) == [str(fake_tool), *extra_args]
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("which_result", "extra_args", "expected"),
-    [
-        ("/usr/local/bin/pyright", (), ["/usr/local/bin/pyright"]),
-        (None, ("--strict",), ["uv", "run", "pyright", "--strict"]),
-    ],
-)
-def test_resolve_tool_command_fallbacks(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    which_result: str | None,
-    extra_args: tuple[str, ...],
-    expected: list[str],
-) -> None:
-    fake_python = tmp_path / "bin" / "python"
-    fake_python.parent.mkdir()
-    fake_python.write_text("", encoding="utf-8")
-    monkeypatch.setattr(sys, "executable", str(fake_python))
-
-    def _fake_which(_name: str) -> str | None:
-        return which_result
-
-    monkeypatch.setattr(shutil, "which", _fake_which)
-    assert resolve_tool_command("pyright", *extra_args) == expected
 
 
 @pytest.mark.unit

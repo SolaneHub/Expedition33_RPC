@@ -137,7 +137,7 @@ def _target_names(targets: list[ast.expr]) -> set[str]:
 
 
 def _extract_tier_markers(node: ast.expr) -> set[str]:
-    tier_names = {"unit", "integration", "ci", "soak"}
+    tier_names = {"unit", "integration", "slow_integration", "ci", "soak"}
     return {
         child.attr
         for child in ast.walk(node)
@@ -710,7 +710,7 @@ def test_no_zombie_shims_or_spec_files() -> None:
 
 @pytest.mark.ci
 def test_all_tests_have_explicit_tier_marker() -> None:
-    """Every test function in tests/ must have an explicit unit/integration/ci/soak marker."""
+    """Every test function in tests/ must have an explicit unit/integration/slow_integration/ci/soak marker."""
     tests_root = REPO_ROOT / "tests"
     missing: list[str] = []
 
@@ -737,7 +737,8 @@ def test_all_tests_have_explicit_tier_marker() -> None:
                 missing.append(f"{rel}:{node.lineno} {node.name}")
 
     assert not missing, (
-        "Tests missing explicit tier marker (unit/integration/ci/soak):\n" + "\n".join(missing)
+        "Tests missing explicit tier marker (unit/integration/slow_integration/ci/soak):\n"
+        + "\n".join(missing)
     )
 
 

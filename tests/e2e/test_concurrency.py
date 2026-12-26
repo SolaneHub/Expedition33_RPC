@@ -22,7 +22,7 @@ from expedition33_rpc.integrations.discord_rpc import (
 )
 from expedition33_rpc.ui.tray_app import ExpeditionTrayApp
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.slow_integration
 
 
 # ---------------------------------------------------------------------------

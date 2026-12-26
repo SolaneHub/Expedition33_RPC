@@ -127,7 +127,8 @@ pythonpath = [".", ".github/scripts"]
 addopts = "-m 'not soak'"
 markers = [
     "unit: Fast in-memory unit tests (pure logic, no heavy simulation/IO, SLA < 2.0s)",
-    "integration: High-level orchestration, state transitions, lifecycle, filesystem and IPC simulation (SLA < 5.0s)",
+    "integration: High-level orchestration, state transitions, lifecycle, filesystem and IPC simulation (SLA < 2.5s)",
+    "slow_integration: Slower subprocess, multi-cycle thread/chaos, and fuzz integration tests (included in pr and release)",
     "ci: Slow full matrix, CI release tooling and diagrams (SLA < 25.0s)",
     "soak: Heavy chaos, seeded fuzzing, and multi-thread soak tests (opt-in local/nightly)",
 ]

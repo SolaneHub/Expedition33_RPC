@@ -15,7 +15,7 @@ from tests.harness import FakeProcess
 from expedition33_rpc.core.app import main
 from expedition33_rpc.core.platform import SingleInstanceLock
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.slow_integration
 
 
 def test_single_instance_windows_mutex_subprocess() -> None:

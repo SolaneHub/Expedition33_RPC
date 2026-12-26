@@ -71,11 +71,13 @@ def resolve_tool_command(tool: str, *args: str) -> list[str]:
     return ["uv", "run", tool, *args]
 
 
-_COMMON_CHECKS: list[MatrixStep] = [
+_RUFF_CHECKS: list[MatrixStep] = [
     MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check")),
     MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check")),
-    MatrixStep("Pyright Type Check", resolve_tool_command("pyright")),
 ]
+
+_PYRIGHT_FAST_CHECK = MatrixStep("Pyright Type Check (src)", resolve_tool_command("pyright", "src"))
+_PYRIGHT_FULL_CHECK = MatrixStep("Pyright Type Check", resolve_tool_command("pyright"))
 
 _PR_EXTRA_STEPS: list[MatrixStep] = [
     MatrixStep(
@@ -119,19 +121,28 @@ def get_steps_for_tier(tier: TierName) -> list[MatrixStep]:
     match tier:
         case "fast":
             return [
-                *_COMMON_CHECKS,
+                *_RUFF_CHECKS,
+                _PYRIGHT_FAST_CHECK,
                 _pytest_step("Unit & Integration Tests", "unit or integration"),
             ]
         case "pr":
             return [
-                *_COMMON_CHECKS,
-                _pytest_step("Unit & Integration Tests", "unit or integration"),
+                *_RUFF_CHECKS,
+                _PYRIGHT_FULL_CHECK,
+                _pytest_step(
+                    "Unit, Integration & Slow Tests",
+                    "unit or integration or slow_integration",
+                ),
                 *_PR_EXTRA_STEPS,
             ]
         case "release":
             return [
-                *_COMMON_CHECKS,
-                _pytest_step("Unit, Integration & CI Tests", "unit or integration or ci"),
+                *_RUFF_CHECKS,
+                _PYRIGHT_FULL_CHECK,
+                _pytest_step(
+                    "Unit, Integration, Slow & CI Tests",
+                    "unit or integration or slow_integration or ci",
+                ),
                 *_PR_EXTRA_STEPS,
                 *_RELEASE_EXTRA_STEPS,
             ]

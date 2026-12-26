@@ -62,22 +62,22 @@ def _run_sav_blob_fuzz(tmp_path: Path, count: int, seed: int) -> None:
         assert result is None or isinstance(result, str)
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_fuzz_discord_frame_codec_and_ipc_client() -> None:
     _run_discord_frame_fuzz(count=50, seed=33)
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_fuzz_bridge_state_provider(tmp_path: Path) -> None:
     _run_bridge_payload_fuzz(tmp_path, count=50, seed=33)
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_fuzz_save_file_reader(tmp_path: Path) -> None:
     _run_sav_blob_fuzz(tmp_path, count=50, seed=33)
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_fuzz_multilingual_presence_length_invariants() -> None:
     inputs = generate_multilingual_presence_inputs(seed=33)
     assert len(inputs) == 20
