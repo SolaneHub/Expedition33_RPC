@@ -252,13 +252,12 @@ def test_startup_toggle_failure_and_delete_permission_error(tmp_path: Path) -> N
 
 
 @pytest.mark.unit
-def test_get_resource_path_bundled_assets() -> None:
+def test_get_resource_path_bundled_and_frozen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert Path(get_resource_path("icon.png")).is_file()
     assert Path(get_resource_path("bridge.zip")).is_file()
 
-
-@pytest.mark.unit
-def test_get_resource_path_frozen_meipass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     test_file = tmp_path / "custom_asset.dat"
     test_file.write_text("dummy", encoding="utf-8")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
@@ -518,7 +517,7 @@ def test_peek_named_pipe_ready_cross_platform_and_backoff(
 
 def _copy_assets(tmp_path: Path, *, exclude: str) -> Path:
     assets_dir = tmp_path / "assets"
-    assets_dir.mkdir(exist_ok=True)
+    assets_dir.mkdir(parents=True, exist_ok=True)
     for name in ("icon.png", "icon.ico", "bridge.zip", "game_data.json"):
         if name != exclude:
             shutil.copy2(get_resource_path(name), assets_dir / name)
@@ -549,7 +548,7 @@ def test_smoke_test_runs_without_tkinter(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 @pytest.mark.unit
-def test_smoke_test_missing_assets_and_missing_icon_exit_one(tmp_path: Path) -> None:
+def test_smoke_test_missing_or_invalid_assets_and_icon_exit_one(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as exc_assets:
         run_smoke_test(assets_dir=tmp_path / "missing_assets")
     assert exc_assets.value.code == 1
@@ -561,6 +560,27 @@ def test_smoke_test_missing_assets_and_missing_icon_exit_one(tmp_path: Path) -> 
     with pytest.raises(SystemExit) as exc_icon:
         run_smoke_test(tray_app_factory=lambda _orch: NullIconTrayApp())
     assert exc_icon.value.code == 1
+
+    for idx, bad_content in enumerate(("{invalid-json", "[]", "{}")):
+        case_dir = tmp_path / f"bad_json_{idx}"
+        assets_dir = _copy_assets(case_dir, exclude="game_data.json")
+        (assets_dir / "game_data.json").write_text(bad_content, encoding="utf-8")
+        with pytest.raises(SystemExit) as exc_info:
+            run_smoke_test(settings_path=case_dir / "settings.json", assets_dir=assets_dir)
+        assert exc_info.value.code == 1
+
+    for zip_mode in ("corrupt", "missing_lua"):
+        case_dir = tmp_path / f"bad_zip_{zip_mode}"
+        assets_dir = _copy_assets(case_dir, exclude="bridge.zip")
+        bridge_zip = assets_dir / "bridge.zip"
+        if zip_mode == "corrupt":
+            bridge_zip.write_bytes(b"not-a-valid-zip-archive")
+        else:
+            with zipfile.ZipFile(bridge_zip, "w") as zf:
+                zf.writestr("dwmapi.dll", b"dummy")
+        with pytest.raises(SystemExit) as exc_info:
+            run_smoke_test(settings_path=case_dir / "settings.json", assets_dir=assets_dir)
+        assert exc_info.value.code == 1
 
 
 @pytest.mark.unit
@@ -596,33 +616,6 @@ def test_smoke_test_default_and_explicit_settings_isolation(tmp_path: Path) -> N
     assert proc.returncode == 0, proc.stderr
     assert custom_settings.parent.is_dir()
     assert not isolated_config.exists()
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("bad_content", ["{invalid-json", "[]", "{}"])
-def test_smoke_test_invalid_game_data_json_exits_one(tmp_path: Path, bad_content: str) -> None:
-    assets_dir = _copy_assets(tmp_path, exclude="game_data.json")
-    (assets_dir / "game_data.json").write_text(bad_content, encoding="utf-8")
-    with pytest.raises(SystemExit) as exc_info:
-        run_smoke_test(settings_path=tmp_path / "settings.json", assets_dir=assets_dir)
-    assert exc_info.value.code == 1
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("zip_mode", ["corrupt", "missing_lua"])
-def test_smoke_test_invalid_or_incomplete_bridge_zip_exits_one(
-    tmp_path: Path, zip_mode: str
-) -> None:
-    assets_dir = _copy_assets(tmp_path, exclude="bridge.zip")
-    bridge_zip = assets_dir / "bridge.zip"
-    if zip_mode == "corrupt":
-        bridge_zip.write_bytes(b"not-a-valid-zip-archive")
-    else:
-        with zipfile.ZipFile(bridge_zip, "w") as zf:
-            zf.writestr("dwmapi.dll", b"dummy")
-    with pytest.raises(SystemExit) as exc_info:
-        run_smoke_test(settings_path=tmp_path / "settings.json", assets_dir=assets_dir)
-    assert exc_info.value.code == 1
 
 
 @pytest.mark.integration

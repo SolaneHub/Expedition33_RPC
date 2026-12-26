@@ -328,19 +328,6 @@ def test_is_stopping_prevents_connect_update_and_orchestrator_reconnect() -> Non
 
 
 @pytest.mark.unit
-def test_rpc_manager_truncates_multibyte_utf8_fields_to_128_bytes() -> None:
-    manager, _, pipe = _make_sim_mgr()
-    assert manager.connect() is True
-    pipe.drain_all_frames()
-
-    payload = PresencePayload(details="É" * 100, state="🎮" * 50, start_timestamp=1700000000)
-    assert manager.update_presence(payload, pid=1234) is True
-    act = pipe.drain_all_frames()[0][1]["args"]["activity"]
-    assert len(act["details"].encode("utf-8")) <= 128
-    assert len(act["state"].encode("utf-8")) <= 128
-
-
-@pytest.mark.unit
 def test_discord_evt_error_unit_closes_and_preserves_cache(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

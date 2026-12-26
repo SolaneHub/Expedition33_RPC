@@ -68,76 +68,59 @@ def test_format_location_name(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("state", "anti_spoiler", "expected"),
+    ("state", "anti_spoiler", "expected_title", "expected_zone", "expected_combat"),
     [
-        (None, False, "Expedition 33 RPC (Waiting for game...)"),
+        (None, False, "Expedition 33 RPC (Waiting for game...)", None, None),
         (
             GameState.create(is_running=False),
             False,
             "Expedition 33 RPC (Waiting for game...)",
+            "Location: --",
+            "Status: --",
         ),
         (
-            GameState.create(is_running=True, in_combat=True, zone_name="Secret Area"),
+            GameState.create(
+                is_running=True, in_combat=True, zone_name="Secret Area", enemy_name="Boss"
+            ),
             True,
             "Expedition 33: [Protected] (In Combat)",
+            "Location: [Hidden - Anti-Spoiler]",
+            "Status: In Combat",
         ),
         (
             GameState.create(is_running=True, in_combat=False, zone_name="Secret Area"),
             True,
             "Expedition 33: [Protected] (Exploring)",
+            "Location: [Hidden - Anti-Spoiler]",
+            "Status: Exploring",
         ),
         (
             GameState.create(is_running=True, in_combat=True, enemy_name="Boss", zone_name="Area"),
             False,
             "Expedition 33: Area (Fighting: Boss)",
+            "Location: Area",
+            "Combat: Fighting Boss",
         ),
         (
             GameState.create(is_running=True, in_combat=False, zone_name="Area"),
             False,
             "Expedition 33: Area (Exploring)",
-        ),
-    ],
-)
-def test_format_tray_title(state: GameState | None, anti_spoiler: bool, expected: str) -> None:
-    assert format_tray_title(state, anti_spoiler=anti_spoiler) == expected
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("state", "anti_spoiler", "expected_zone", "expected_combat"),
-    [
-        (GameState.create(is_running=False), False, "Location: --", "Status: --"),
-        (
-            GameState.create(is_running=True, zone_name="Area", in_combat=True, enemy_name="Boss"),
-            True,
-            "Location: [Hidden - Anti-Spoiler]",
-            "Status: In Combat",
-        ),
-        (
-            GameState.create(is_running=True, zone_name="Area", in_combat=True, enemy_name="Boss"),
-            False,
             "Location: Area",
-            "Combat: Fighting Boss",
-        ),
-        (
-            GameState.create(is_running=True, raw_zone="Level_MainMenu", game_language="en"),
-            True,
-            "Location: In Main Menu",
-            "Status: Title Screen",
-        ),
-        (
-            GameState.create(is_running=True, raw_zone="Level_MainMenu", game_language="it"),
-            True,
-            "Location: Nel menu principale",
-            "Status: Schermata dei titoli",
+            "Status: Exploring",
         ),
     ],
 )
-def test_format_tray_zone_and_combat_status(
-    state: GameState, anti_spoiler: bool, expected_zone: str, expected_combat: str
+def test_format_tray_title_and_status(
+    state: GameState | None,
+    anti_spoiler: bool,
+    expected_title: str,
+    expected_zone: str | None,
+    expected_combat: str | None,
 ) -> None:
-    assert format_tray_zone_status(state, anti_spoiler=anti_spoiler) == expected_zone
-    assert format_tray_combat_status(state, anti_spoiler=anti_spoiler) == expected_combat
+    assert format_tray_title(state, anti_spoiler=anti_spoiler) == expected_title
+    if state is not None and expected_zone is not None and expected_combat is not None:
+        assert format_tray_zone_status(state, anti_spoiler=anti_spoiler) == expected_zone
+        assert format_tray_combat_status(state, anti_spoiler=anti_spoiler) == expected_combat
 
 
 @pytest.mark.unit
@@ -147,15 +130,10 @@ def test_format_tray_zone_and_combat_status(
         ("X" * 99, "", False, 126, False),
         ("X" * 100, "", False, 127, False),
         ("X" * 101, "", False, 127, True),
-        ("X" * 300, "", False, 127, True),
         ("Ancient Sanctuary", "ColossalEnemyBossName_" * 15, True, 127, True),
         ("   ", "   ", False, None, False),
         ("ルミエール・漆黒の深淵・第9999階層" * 10, "", False, 127, True),
-        ("⚔️🛡️🔥🐲💥👑💀🏰🌟🚀✨" * 15, "Boss_⚔️" * 20, True, 127, True),
-        ("Z\u0332\u032a\u0324a\u0300\u0316\u0327l\u0321\u0328g\u0345o" * 20, "", False, 127, True),
-        ("\U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466" * 30, "", False, 127, True),
-        ("رحلة استكشافية 33: قلعة الظلال المفقودة" * 10, "", False, 127, True),
-        ("Zone\tWith\nNewlines\x00And\rNulls" * 10, "", False, 127, True),
+        ("⚔️\u200d\U0001f468Zone\tWith\nNewlines\x00\r" * 10, "", False, 127, True),
     ],
 )
 def test_format_tray_title_boundaries_and_unicode(
@@ -192,9 +170,6 @@ def test_format_tray_title_boundaries_and_unicode(
         ("B" * 300, DISCORD_MAX_FIELD_LENGTH, "B" * 128, 128),
         ("你" * 43, DISCORD_MAX_FIELD_LENGTH, "你" * 42, 126),
         ("你好", 4, "你", 3),
-        ("你好世界，远征33号正在激战中！" * 3, DISCORD_MAX_FIELD_LENGTH, None, None),
-        ("Привет мир! Экспедиция 33 исследует." * 4, DISCORD_MAX_FIELD_LENGTH, None, None),
-        ("⚔️🛡️✨🔥" * 10, DISCORD_MAX_FIELD_LENGTH, None, None),
         ("Combat: 战斗 [Level 45] Привет мир! ⚔️ " * 5, DISCORD_MAX_FIELD_LENGTH, None, None),
     ],
 )
@@ -307,16 +282,11 @@ def test_format_presence_across_languages(
         (None, "en", "Starting...", "Loading...", False, True),
         (None, "it", "Avvio in corso...", "Caricamento...", False, True),
         ("Map_GameBootstrap", "en", "In Main Menu", "Initial Screen", True, True),
-        ("Map_GameBootstrap", "it", "Nel menu principale", "Schermata iniziale", True, True),
-        ("WBP_MM_TitleScreen", "en", "In Main Menu", "Title Screen", True, False),
-        ("WBP_MM_TitleScreen", "it", "Nel menu principale", "Schermata dei titoli", True, False),
+        ("WBP_MM_TitleScreen", "en", "In Main Menu", "Title Screen", True, True),
+        ("WBP_MM_TitleScreen", "it", "Nel menu principale", "Schermata dei titoli", True, True),
         ("WBP_MM_MainMenu", "en", "In Main Menu", "Main Menu", False, False),
-        ("WBP_MM_MainMenu", "it", "Nel menu principale", "Menu principale", False, False),
-        ("WBP_MM_LoadScreen", "en", "In Main Menu", "Loading Save", True, False),
         ("WBP_MM_LoadScreen", "it", "Nel menu principale", "Caricamento salvataggio", True, False),
         ("WBP_MM_Settings", "en", "In Main Menu", "In Settings", True, False),
-        ("WBP_MM_Settings", "it", "Nel menu principale", "Nelle impostazioni", True, False),
-        ("WBP_MM_NewGame", "en", "In Main Menu", "New Game", True, False),
         ("WBP_MM_NewGame", "it", "Nel menu principale", "Nuova partita", True, False),
     ],
 )

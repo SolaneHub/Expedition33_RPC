@@ -6,7 +6,7 @@ import io
 import json
 import threading
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from email.message import Message
 from pathlib import Path
 from typing import Any, Self, override
@@ -271,6 +271,7 @@ class FakeHttpResponse:
         self,
         body: bytes | str | dict[str, Any] | list[Any],
         status: int = 200,
+        headers: dict[str, str] | None = None,
     ) -> None:
         if isinstance(body, (dict, list)):
             self._raw = json.dumps(body).encode("utf-8")
@@ -279,6 +280,7 @@ class FakeHttpResponse:
         else:
             self._raw = body
         self.status = status
+        self.headers: dict[str, str] = headers if headers is not None else {}
         self.closed = False
 
     def read(self) -> bytes:
@@ -289,6 +291,38 @@ class FakeHttpResponse:
 
     def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.closed = True
+
+
+class SequencedHttpOpener:
+    """In-memory urllib.request.urlopen replacement serving queued responses or errors."""
+
+    def __init__(
+        self,
+        outcomes: Sequence[FakeHttpResponse | Exception],
+        *,
+        repeat_last: bool = False,
+    ) -> None:
+        self.outcomes: list[FakeHttpResponse | Exception] = list(outcomes)
+        self.repeat_last = repeat_last
+        self.index = 0
+        self.calls: list[tuple[Any, float | None]] = []
+
+    def __call__(self, req: Any, timeout: float | None = None) -> FakeHttpResponse:
+        self.calls.append((req, timeout))
+        if not self.outcomes:
+            raise urllib.error.URLError("No HTTP outcomes configured")
+        if self.index < len(self.outcomes):
+            outcome = self.outcomes[self.index]
+            self.index += 1
+        elif self.repeat_last:
+            outcome = self.outcomes[-1]
+        else:
+            raise AssertionError(
+                f"Unexpected extra HTTP request #{self.index + 1} (configured {len(self.outcomes)})"
+            )
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
 
 
 class FakeHttpOpener:
@@ -341,4 +375,5 @@ __all__ = [
     "FakeUpdater",
     "FakeWinreg",
     "FakeWinregKey",
+    "SequencedHttpOpener",
 ]

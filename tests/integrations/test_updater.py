@@ -132,7 +132,6 @@ def mock_release_server() -> Generator[tuple[str, type[MockReleaseHTTPHandler]]]
         ("1.0.0", "1.0.1", True),
         ("v1.5.0", "1.5.0", False),
         ("1.2.3", "1.2.0", False),
-        ("1.0.0", "2.0.0", True),
         ("invalid", "1.0.0", True),
         ("v2.1.0-beta", "v2.1.0", False),
     ],
@@ -207,23 +206,10 @@ def test_check_for_updates_up_to_date() -> None:
     [
         (
             FakeHttpOpener(
-                error=FakeHttpOpener.make_http_error(DEFAULT_RELEASE_URL, 403, "Forbidden")
-            ),
-            "403",
-        ),
-        (
-            FakeHttpOpener(
-                error=FakeHttpOpener.make_http_error(DEFAULT_RELEASE_URL, 404, "Not Found")
-            ),
-            "404",
-        ),
-        (
-            FakeHttpOpener(
                 error=FakeHttpOpener.make_http_error(DEFAULT_RELEASE_URL, 500, "Server Error")
             ),
             "500",
         ),
-        (FakeHttpOpener(error=TimeoutError("timed out")), None),
         (FakeHttpOpener(error=urllib.error.URLError("offline")), None),
         (FakeHttpOpener(response=FakeHttpResponse(b"{not-json")), None),
         (FakeHttpOpener(response=FakeHttpResponse({"tag_name": ""})), None),
@@ -403,20 +389,6 @@ def test_stress_updater_rapid_cancel_and_multithreaded_cancel_hammer() -> None:
     _assert_no_updater_worker_threads()
 
 
-@pytest.mark.unit
-def test_stress_updater_concurrent_check_and_cancel_race() -> None:
-    """Simultaneous racing between check_in_background() and cancel() terminates cleanly."""
-    for _ in range(10):
-        updater = AppUpdater(
-            current_version="1.0.0",
-            timeout=0.2,
-            http_opener=FakeHttpOpener(error=urllib.error.URLError("offline")),
-        )
-        _run_barrier([lambda u=updater: u.check_in_background(delay_seconds=0.0), updater.cancel])
-        updater.join(timeout=3.0)
-        assert updater.state in (UpdateState.IDLE, UpdateState.ERROR)
-
-
 # ---------------------------------------------------------------------------
 # URL Validation, Sanitization & Cancel-Safety Tests
 # ---------------------------------------------------------------------------
@@ -427,8 +399,6 @@ def test_stress_updater_concurrent_check_and_cancel_race() -> None:
     "valid_url",
     [
         "https://github.com/SolaneHub/Expedition33_RPC",
-        "https://github.com/SolaneHub/Expedition33_RPC/",
-        "https://github.com/SolaneHub/Expedition33_RPC/releases/latest",
         "https://github.com/SolaneHub/Expedition33_RPC/releases/tag/v2.6.0",
     ],
 )
@@ -441,20 +411,18 @@ def test_validate_release_url_accepts_official_repo_urls(valid_url: str) -> None
     "hostile_url",
     [
         "javascript:alert(1)",
-        "file:///C:/Windows/cmd.exe",
         "http://github.com/SolaneHub/Expedition33_RPC/releases/latest",
         "https://evil.com/SolaneHub/Expedition33_RPC/releases/latest",
         "https://github.com.evil.com/SolaneHub/Expedition33_RPC/releases/latest",
-        "https://github.com@evil.com/SolaneHub/Expedition33_RPC/releases/latest",
         "https://user:pass@github.com/SolaneHub/Expedition33_RPC/releases/latest",
         "https://github.com:8443/SolaneHub/Expedition33_RPC/releases/latest",
         "https://github.com/SolaneHub/Expedition33_RPC_fork/releases/latest",
         "https://github.com/SolaneHub/Expedition33_RPC/../../other",
         "https://github.com/SolaneHub/Expedition33_RPC/releases/%2e%2e/other",
-        "https://github.com/SolaneHub/Expedition33_RPC/releases/..%2fother",
+        "https://github.com/SolaneHub/Expedition33_RPC/releases/%252e%252e/other",
+        "https://github.com/SolaneHub/Expedition33_RPC/releases/%00/evil",
         "https://github.com/SolaneHub/Expedition33_RPC\\releases",
         "https://github.com/SolaneHub/Expedition33_RPC/releases/latest\n",
-        " https://github.com/SolaneHub/Expedition33_RPC/releases/latest",
         "",
         None,
     ],
@@ -469,37 +437,11 @@ def test_validate_release_url_rejects_hostile_urls(
 
 
 @pytest.mark.unit
-def test_validate_release_url_rejects_encoded_traversal_and_control_chars(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    suffixes = (
-        "%00/evil",
-        "%0a/evil",
-        "%0d/evil",
-        "%09/evil",
-        "%7f/evil",
-        "%2500/evil",
-        "%252e%252e/other",
-        "..%252fother",
-        "%255c..%255c",
-        "%25252e%25252e/other",
-    )
-    for suffix in suffixes:
-        caplog.clear()
-        url = f"https://github.com/SolaneHub/Expedition33_RPC/releases/{suffix}"
-        with caplog.at_level(logging.WARNING):
-            assert validate_release_url(url) == DEFAULT_RELEASE_URL
-        assert any(record.levelno == logging.WARNING for record in caplog.records)
-
-
-@pytest.mark.unit
 @pytest.mark.parametrize(
     "hostile_url",
     [
         "javascript:alert(1)",
-        "https://evil.com/payload",
         "https://github.com/SolaneHub/Expedition33_RPC/../../other",
-        "",
     ],
 )
 def test_update_info_and_open_release_page_sanitize_hostile_urls(

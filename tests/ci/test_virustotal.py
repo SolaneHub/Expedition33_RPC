@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import sys
 import urllib.error
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from dataclasses import dataclass, field
 from email.message import Message
 from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.harness import DualClockHarness, FakeHttpOpener, FakeHttpResponse
+from tests.harness import DualClockHarness
+from tests.harness.fake_services import FakeHttpOpener, FakeHttpResponse, SequencedHttpOpener
 from virustotal_scan import (
     RateLimiter,
     check_file_report,
@@ -25,49 +28,45 @@ from virustotal_scan import (
 pytestmark = pytest.mark.ci
 
 
-class _VTResponse(FakeHttpResponse):
-    """FakeHttpResponse carrying the .headers mapping expected by vt_api_request."""
-
-    def __init__(
-        self,
-        body: bytes | str | dict[str, Any] | list[Any],
-        status: int = 200,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        super().__init__(body=body, status=status)
-        self.headers: dict[str, str] = headers if headers is not None else {}
+def _empty_float_list() -> list[float]:
+    return []
 
 
-class _SequencedHttpOpener:
-    """In-memory urllib.request.urlopen replacement serving queued responses/errors."""
+@dataclass
+class _VTSession:
+    """Captured HTTP calls and simulated sleeps for a single VirusTotal test run."""
 
-    def __init__(
-        self,
-        outcomes: Sequence[_VTResponse | Exception],
-        *,
-        repeat_last: bool = False,
-    ) -> None:
-        self._outcomes = list(outcomes)
-        self._repeat_last = repeat_last
-        self._index = 0
-        self.calls: list[tuple[Any, float | None]] = []
+    opener: SequencedHttpOpener | FakeHttpOpener
+    clock: DualClockHarness
+    sleeps: list[float] = field(default_factory=_empty_float_list)
 
-    def __call__(self, req: Any, timeout: float | None = None) -> _VTResponse:
-        self.calls.append((req, timeout))
-        if not self._outcomes:
-            raise urllib.error.URLError("No HTTP outcomes configured")
-        if self._index < len(self._outcomes):
-            outcome = self._outcomes[self._index]
-            self._index += 1
-        elif self._repeat_last:
-            outcome = self._outcomes[-1]
-        else:
-            raise AssertionError(
-                f"Unexpected extra HTTP request #{self._index + 1} (configured {len(self._outcomes)})"
-            )
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
+
+@contextlib.contextmanager
+def _vt_transport(
+    outcomes: Sequence[FakeHttpResponse | Exception] | None = None,
+    *,
+    opener: SequencedHttpOpener | FakeHttpOpener | None = None,
+    repeat_last: bool = False,
+    initial_epoch: float = 100.0,
+) -> Generator[_VTSession]:
+    """Single OS-boundary patch wiring in-memory HTTP responses and a fake clock."""
+    active_opener: SequencedHttpOpener | FakeHttpOpener = (
+        opener
+        if opener is not None
+        else SequencedHttpOpener(outcomes or (), repeat_last=repeat_last)
+    )
+    clock = DualClockHarness(initial_epoch=initial_epoch)
+    session = _VTSession(opener=active_opener, clock=clock)
+
+    def _fake_sleep(secs: float) -> None:
+        session.sleeps.append(secs)
+        clock.advance(secs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("urllib.request.urlopen", active_opener)
+        mp.setattr("time.time", clock.epoch_clock)
+        mp.setattr("time.sleep", _fake_sleep)
+        yield session
 
 
 def _make_vt_http_error(url: str, code: int, msg: str, body: bytes = b"") -> urllib.error.HTTPError:
@@ -80,8 +79,8 @@ def _file_report_response(
     undetected: int = 0,
     malicious: int = 0,
     suspicious: int = 0,
-) -> _VTResponse:
-    return _VTResponse(
+) -> FakeHttpResponse:
+    return FakeHttpResponse(
         {
             "data": {
                 "attributes": {
@@ -105,7 +104,7 @@ def _analysis_response(
     undetected: int = 0,
     malicious: int = 0,
     suspicious: int = 0,
-) -> _VTResponse:
+) -> FakeHttpResponse:
     attributes: dict[str, Any] = {"status": status}
     if status == "completed":
         attributes["stats"] = {
@@ -114,15 +113,31 @@ def _analysis_response(
             "malicious": malicious,
             "suspicious": suspicious,
         }
-    return _VTResponse({"data": {"attributes": attributes}})
+    return FakeHttpResponse({"data": {"attributes": attributes}})
 
 
-def _configure_github_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
+def _upload_response(analysis_id: str) -> FakeHttpResponse:
+    return FakeHttpResponse({"data": {"id": analysis_id}}, status=200)
+
+
+@contextlib.contextmanager
+def _cli_env(
+    tmp_path: Path,
+    argv: list[str],
+    *,
+    api_key: str | None = None,
+) -> Generator[tuple[Path, Path]]:
     output_file = tmp_path / "github_output.txt"
     summary_file = tmp_path / "github_summary.md"
-    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
-    return output_file, summary_file
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("GITHUB_OUTPUT", str(output_file))
+        mp.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
+        if api_key is None:
+            mp.delenv("VT_API_KEY", raising=False)
+        else:
+            mp.setenv("VT_API_KEY", api_key)
+        mp.setattr(sys, "argv", argv)
+        yield output_file, summary_file
 
 
 @pytest.fixture
@@ -139,24 +154,18 @@ def test_compute_sha256(test_artifact: tuple[Path, str]) -> None:
     assert compute_sha256(test_file) == expected_hash
 
 
-def test_check_file_report_cache_hit(
-    monkeypatch: pytest.MonkeyPatch, test_artifact: tuple[Path, str]
-) -> None:
+def test_check_file_report_cache_hit(test_artifact: tuple[Path, str]) -> None:
     _, expected_hash = test_artifact
     limiter = RateLimiter(requests_per_minute=0)
-    opener = _SequencedHttpOpener([_file_report_response(malicious=1, undetected=67)])
-    monkeypatch.setattr("urllib.request.urlopen", opener)
-
-    found, stats, ratio = check_file_report(expected_hash, "fake_key", limiter)
-    assert found is True
-    assert stats is not None
-    assert ratio == "67/68 Clean"
-    assert len(opener.calls) == 1
+    with _vt_transport([_file_report_response(malicious=1, undetected=67)]) as vt:
+        found, stats, ratio = check_file_report(expected_hash, "fake_key", limiter)
+        assert found is True
+        assert stats is not None
+        assert ratio == "67/68 Clean"
+        assert len(vt.opener.calls) == 1
 
 
-def test_check_file_report_cache_miss(
-    monkeypatch: pytest.MonkeyPatch, test_artifact: tuple[Path, str]
-) -> None:
+def test_check_file_report_cache_miss(test_artifact: tuple[Path, str]) -> None:
     _, expected_hash = test_artifact
     limiter = RateLimiter(requests_per_minute=0)
     not_found = _make_vt_http_error(
@@ -165,14 +174,12 @@ def test_check_file_report_cache_miss(
         msg="Not Found",
         body=b'{"error": {"code": "NotFoundError"}}',
     )
-    opener = FakeHttpOpener(error=not_found)
-    monkeypatch.setattr("urllib.request.urlopen", opener)
-
-    found, stats, ratio = check_file_report(expected_hash, "fake_key", limiter)
-    assert found is False
-    assert stats is None
-    assert ratio is None
-    assert len(opener.calls) == 1
+    with _vt_transport(opener=FakeHttpOpener(error=not_found)) as vt:
+        found, stats, ratio = check_file_report(expected_hash, "fake_key", limiter)
+        assert found is False
+        assert stats is None
+        assert ratio is None
+        assert len(vt.opener.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -184,32 +191,25 @@ def test_check_file_report_cache_miss(
 )
 def test_main_report_generation_cached_ratios(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     test_artifact: tuple[Path, str],
-    report_resp: _VTResponse,
+    report_resp: FakeHttpResponse,
     expected_positives: int,
     expected_total: int,
     expected_ratio: str,
 ) -> None:
     test_file, expected_hash = test_artifact
     report_file = tmp_path / "report.json"
-    output_file, summary_file = _configure_github_env(monkeypatch, tmp_path)
-    opener = _SequencedHttpOpener([report_resp])
-    monkeypatch.setattr("urllib.request.urlopen", opener)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "virustotal_scan.py",
-            str(test_file),
-            "--api-key",
-            "dummy_key",
-            "--output-report",
-            str(report_file),
-        ],
-    )
+    argv = [
+        "virustotal_scan.py",
+        str(test_file),
+        "--api-key",
+        "dummy_key",
+        "--output-report",
+        str(report_file),
+    ]
+    with _vt_transport([report_resp]), _cli_env(tmp_path, argv) as (output_file, summary_file):
+        ret = main()
 
-    ret = main()
     assert ret == 0
     assert report_file.exists()
     data = json.loads(report_file.read_text(encoding="utf-8"))
@@ -222,60 +222,60 @@ def test_main_report_generation_cached_ratios(
     assert expected_ratio in summary_file.read_text(encoding="utf-8")
 
 
-def test_main_report_generation_malformed_ratio(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, test_artifact: tuple[Path, str]
+def test_main_cache_miss_uploads_and_polls_to_completion(
+    tmp_path: Path,
+    test_artifact: tuple[Path, str],
 ) -> None:
-    test_file, _ = test_artifact
-    report_file = tmp_path / "report_malformed.json"
-    _configure_github_env(monkeypatch, tmp_path)
+    test_file, expected_hash = test_artifact
+    report_file = tmp_path / "report_uploaded.json"
+    not_found = _make_vt_http_error("https://www.virustotal.com", 404, "Not Found")
+    argv = [
+        "virustotal_scan.py",
+        str(test_file),
+        "--api-key",
+        "dummy_key",
+        "--timeout",
+        "30",
+        "--request-rate",
+        "0",
+        "--output-report",
+        str(report_file),
+    ]
+    outcomes: list[FakeHttpResponse | Exception] = [
+        not_found,
+        _upload_response("analysis_42"),
+        _analysis_response("completed", harmless=69, malicious=1),
+    ]
+    with _vt_transport(outcomes) as vt, _cli_env(tmp_path, argv) as (output_file, summary_file):
+        ret = main()
 
-    def _malformed_report(
-        _sha: str, _key: str, _limiter: RateLimiter
-    ) -> tuple[bool, dict[str, Any] | None, str | None]:
-        return True, {}, "invalid/ratio"
-
-    monkeypatch.setattr("virustotal_scan.check_file_report", _malformed_report)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "virustotal_scan.py",
-            str(test_file),
-            "--api-key",
-            "dummy_key",
-            "--output-report",
-            str(report_file),
-        ],
-    )
-
-    ret = main()
     assert ret == 0
-    assert report_file.exists()
+    assert len(vt.opener.calls) == 3
     data = json.loads(report_file.read_text(encoding="utf-8"))
     file_info = data["files"][test_file.name]
-    assert file_info["positives"] == 0
-    assert file_info["total"] == 0
+    assert file_info["sha256"] == expected_hash
+    assert file_info["status"] == "COMPLETED"
+    assert file_info["positives"] == 1
+    assert file_info["total"] == 70
+    assert "69/70 Clean" in output_file.read_text(encoding="utf-8")
+    assert "69/70 Clean" in summary_file.read_text(encoding="utf-8")
 
 
 def test_main_report_generation_no_api_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, test_artifact: tuple[Path, str]
+    tmp_path: Path,
+    test_artifact: tuple[Path, str],
 ) -> None:
-    monkeypatch.delenv("VT_API_KEY", raising=False)
     test_file, expected_hash = test_artifact
     report_file = tmp_path / "report_no_key.json"
-    output_file, summary_file = _configure_github_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "virustotal_scan.py",
-            str(test_file),
-            "--output-report",
-            str(report_file),
-        ],
-    )
+    argv = [
+        "virustotal_scan.py",
+        str(test_file),
+        "--output-report",
+        str(report_file),
+    ]
+    with _cli_env(tmp_path, argv, api_key=None) as (output_file, summary_file):
+        ret = main()
 
-    ret = main()
     assert ret == 0
     assert report_file.exists()
     data = json.loads(report_file.read_text(encoding="utf-8"))
@@ -300,107 +300,69 @@ def test_rate_limiter_min_interval_property() -> None:
     assert limiter.min_interval == 20.0
 
 
-def test_poll_analysis_completed_immediately(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_poll_analysis_completed_immediately() -> None:
     limiter = RateLimiter(requests_per_minute=4.0)
-    opener = _SequencedHttpOpener([_analysis_response("completed", harmless=65, undetected=5)])
-    sleeps: list[float] = []
-    monkeypatch.setattr("urllib.request.urlopen", opener)
-    monkeypatch.setattr("time.sleep", sleeps.append)
-
-    found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=30, rate_limiter=limiter)
-    assert found is True
-    assert stats is not None
-    assert ratio == "70/70 Clean"
-    assert len(opener.calls) == 1
-    assert sleeps == []
+    with _vt_transport([_analysis_response("completed", harmless=65, undetected=5)]) as vt:
+        found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=30, rate_limiter=limiter)
+        assert found is True
+        assert stats is not None
+        assert ratio == "70/70 Clean"
+        assert len(vt.opener.calls) == 1
+        assert vt.sleeps == []
 
 
-def test_poll_analysis_respects_minimum_wait_on_queued(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_poll_analysis_respects_minimum_wait_on_queued() -> None:
     limiter = RateLimiter(requests_per_minute=0.0)
-    opener = _SequencedHttpOpener(
-        [
-            _analysis_response("queued"),
-            _analysis_response("completed", harmless=50),
-        ]
-    )
-    sleeps: list[float] = []
-    monkeypatch.setattr("urllib.request.urlopen", opener)
-    monkeypatch.setattr("time.sleep", sleeps.append)
-
-    found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=30, rate_limiter=limiter)
-    assert found is True
-    assert stats is not None
-    assert ratio == "50/50 Clean"
-    assert len(opener.calls) == 2
-    assert sleeps == [5.0]
+    with _vt_transport(
+        [_analysis_response("queued"), _analysis_response("completed", harmless=50)]
+    ) as vt:
+        found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=30, rate_limiter=limiter)
+        assert found is True
+        assert stats is not None
+        assert ratio == "50/50 Clean"
+        assert len(vt.opener.calls) == 2
+        assert vt.sleeps == [5.0]
 
 
-def test_poll_analysis_respects_rate_limiter_min_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_poll_analysis_respects_rate_limiter_min_interval() -> None:
     limiter = RateLimiter(requests_per_minute=2.0)  # min_interval = 30.0s > 5.0s
-    clock = DualClockHarness(initial_epoch=100.0)
-    sleeps: list[float] = []
-
-    def _fake_sleep(secs: float) -> None:
-        sleeps.append(secs)
-        clock.advance(secs)
-
-    opener = _SequencedHttpOpener(
-        [
-            _analysis_response("in-progress"),
-            _analysis_response("completed", harmless=10),
-        ]
-    )
-    monkeypatch.setattr("urllib.request.urlopen", opener)
-    monkeypatch.setattr("time.time", clock.epoch_clock)
-    monkeypatch.setattr("time.sleep", _fake_sleep)
-
-    found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=60, rate_limiter=limiter)
-    assert found is True
-    assert stats is not None
-    assert ratio == "10/10 Clean"
-    assert len(opener.calls) == 2
-    assert sleeps == [30.0]
+    with _vt_transport(
+        [_analysis_response("in-progress"), _analysis_response("completed", harmless=10)]
+    ) as vt:
+        found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=60, rate_limiter=limiter)
+        assert found is True
+        assert stats is not None
+        assert ratio == "10/10 Clean"
+        assert len(vt.opener.calls) == 2
+        assert vt.sleeps == [30.0]
 
 
-def test_poll_analysis_terminates_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_poll_analysis_terminates_on_timeout() -> None:
     limiter = RateLimiter(requests_per_minute=0.0)
-    clock = DualClockHarness(initial_epoch=100.0)
-    sleeps: list[float] = []
-
-    def _fake_sleep(secs: float) -> None:
-        sleeps.append(secs)
-        clock.advance(secs)
-
-    opener = _SequencedHttpOpener([_analysis_response("queued")], repeat_last=True)
-    monkeypatch.setattr("urllib.request.urlopen", opener)
-    monkeypatch.setattr("time.time", clock.epoch_clock)
-    monkeypatch.setattr("time.sleep", _fake_sleep)
-
-    found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=12, rate_limiter=limiter)
-    assert found is False
-    assert stats is None
-    assert ratio is None
-    assert len(opener.calls) >= 2
-    assert len(sleeps) >= 2
-    assert all(s >= 5.0 for s in sleeps)
+    with _vt_transport([_analysis_response("queued")], repeat_last=True) as vt:
+        found, stats, ratio = poll_analysis("id_123", "fake_key", timeout=12, rate_limiter=limiter)
+        assert found is False
+        assert stats is None
+        assert ratio is None
+        assert len(vt.opener.calls) >= 2
+        assert len(vt.sleeps) >= 2
+        assert all(s >= 5.0 for s in vt.sleeps)
 
 
-def test_poll_analysis_zero_or_negative_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_poll_analysis_zero_or_negative_timeout() -> None:
     limiter = RateLimiter(requests_per_minute=4.0)
-    opener = _SequencedHttpOpener([])
-    monkeypatch.setattr("urllib.request.urlopen", opener)
+    with _vt_transport([]) as vt:
+        found_zero, stats_zero, ratio_zero = poll_analysis(
+            "id_123", "fake_key", timeout=0, rate_limiter=limiter
+        )
+        assert found_zero is False
+        assert stats_zero is None
+        assert ratio_zero is None
 
-    found_zero, stats_zero, ratio_zero = poll_analysis(
-        "id_123", "fake_key", timeout=0, rate_limiter=limiter
-    )
-    assert found_zero is False
-    assert stats_zero is None
-    assert ratio_zero is None
-
-    found_neg, stats_neg, ratio_neg = poll_analysis(
-        "id_123", "fake_key", timeout=-10, rate_limiter=limiter
-    )
-    assert found_neg is False
-    assert stats_neg is None
-    assert ratio_neg is None
-    assert opener.calls == []
+        found_neg, stats_neg, ratio_neg = poll_analysis(
+            "id_123", "fake_key", timeout=-10, rate_limiter=limiter
+        )
+        assert found_neg is False
+        assert stats_neg is None
+        assert ratio_neg is None
+        assert vt.opener.calls == []
