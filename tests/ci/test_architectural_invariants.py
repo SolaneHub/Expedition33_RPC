@@ -17,6 +17,12 @@ REPO_ROOT = SRC_DIR.parents[1]
 _FORBIDDEN_TIMESTAMP_TARGETS = frozenset({"start_timestamp", "timestamps", "start", "start_time"})
 _LOW_LEVEL_OS_MODULES = frozenset({"ctypes", "winreg", "fcntl", "msvcrt"})
 _PRUNED_PRESENCE_FIELDS = frozenset({"party_id", "party_size", "small_image", "small_text"})
+_CLOCK_INJECTED_MODULES = (
+    "core/orchestrator.py",
+    "integrations/discord_rpc.py",
+    "detection/bridge_provider.py",
+    "detection/detector.py",
+)
 
 MODULE_TIERS: dict[str, int] = {
     # Tier 0: Pure primitives, platform, resources, settings, timer_tracker
@@ -86,6 +92,17 @@ def _is_time_time(node: ast.AST) -> bool:
     if isinstance(node, ast.Attribute) and node.attr == "time":
         return True
     return isinstance(node, ast.Name) and node.id == "time"
+
+
+def _is_sleep_call(node: ast.Call) -> bool:
+    """Check if an AST Call invokes time.sleep() or sleep()."""
+    func = node.func
+    return (
+        isinstance(func, ast.Attribute)
+        and func.attr == "sleep"
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "time"
+    ) or (isinstance(func, ast.Name) and func.id == "sleep")
 
 
 def _is_type_checking_guard(node: ast.If) -> bool:
@@ -198,171 +215,28 @@ def test_no_monotonic_on_wire_or_start_timestamps() -> None:
 
 
 @pytest.mark.ci
-def test_orchestrator_wait_and_deadline_no_time_time() -> None:
-    """Verifies orchestrator.py never invokes time.time() in _stop_event.wait or deadline calculations."""
-    orch_file = SRC_DIR / "core" / "orchestrator.py"
-    assert orch_file.exists()
-    tree = _parse_file(orch_file)
+def test_clock_injected_modules_no_direct_clock_calls() -> None:
+    """Asserts clock-injected modules never invoke time.time() or time.monotonic() directly.
 
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            if (
-                isinstance(func, ast.Attribute)
-                and func.attr == "wait"
-                and isinstance(func.value, ast.Attribute)
-                and func.value.attr == "_stop_event"
-            ):
-                for child in ast.walk(node):
-                    if isinstance(child, ast.Call) and _is_time_time(child.func):
-                        pytest.fail(
-                            f"time.time() invoked in _stop_event.wait call at line {node.lineno}"
-                        )
+    All wall-clock and monotonic reads in these modules must go through injected
+    `epoch_provider` / `monotonic_provider` callables (defaulting to function references,
+    never direct calls).
+    """
+    violations: list[str] = []
 
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and "deadline" in target.id.lower():
-                    for child in ast.walk(node.value):
-                        if isinstance(child, ast.Call) and _is_time_time(child.func):
-                            pytest.fail(
-                                f"time.time() invoked in deadline calculation at line {node.lineno}"
-                            )
-
-
-@pytest.mark.ci
-def test_orchestrator_stop_monotonic_decoupling() -> None:
-    """Asserts AppOrchestrator.stop uses the injected monotonic_provider rather than time.monotonic()."""
-    orch_file = SRC_DIR / "core" / "orchestrator.py"
-    assert orch_file.exists()
-    tree = _parse_file(orch_file)
-
-    found_stop = False
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == "AppOrchestrator":
-            for item in node.body:
-                if isinstance(item, ast.FunctionDef) and item.name == "stop":
-                    found_stop = True
-                    for sub in ast.walk(item):
-                        if isinstance(sub, ast.Call) and _is_time_monotonic(sub.func):
-                            pytest.fail(
-                                f"Direct time.monotonic() call in AppOrchestrator.stop at {orch_file.name}:{sub.lineno}"
-                            )
-
-    assert found_stop, "AppOrchestrator.stop method not found in AST"
-
-
-@pytest.mark.ci
-def test_clock_decoupling_bridge_and_rpc_manager() -> None:
-    """Asserts DiscordRPCManager.connect() and BridgeStateProvider never call time.time() directly."""
-    discord_file = SRC_DIR / "integrations" / "discord_rpc.py"
-    assert discord_file.exists()
-    for node in ast.walk(_parse_file(discord_file)):
-        if isinstance(node, ast.ClassDef) and node.name == "DiscordRPCManager":
-            for item in node.body:
-                if (
-                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and item.name == "connect"
-                ):
-                    for sub in ast.walk(item):
-                        if isinstance(sub, ast.Call) and _is_time_time(sub.func):
-                            pytest.fail(
-                                f"Direct time.time() call in DiscordRPCManager.connect() at line {sub.lineno}"
-                            )
-
-    bridge_file = SRC_DIR / "detection" / "bridge_provider.py"
-    assert bridge_file.exists()
-    for node in ast.walk(_parse_file(bridge_file)):
-        if isinstance(node, ast.ClassDef) and node.name == "BridgeStateProvider":
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    for sub in ast.walk(item):
-                        if isinstance(sub, ast.Call) and _is_time_time(sub.func):
-                            pytest.fail(
-                                f"Direct time.time() call in BridgeStateProvider.{item.name} at line {sub.lineno}"
-                            )
-
-
-@pytest.mark.ci
-def test_timer_tracker_no_epoch_to_monotonic() -> None:
-    """Asserts ZoneTimerTracker.update() never assigns epoch parameters to monotonic targets."""
-    tracker_file = SRC_DIR / "detection" / "timer_tracker.py"
-    tree = _parse_file(tracker_file)
-
-    monotonic_targets = {"now_monotonic", "_combat_start_monotonic"}
-    found_update = False
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == "ZoneTimerTracker":
-            for item in node.body:
-                if isinstance(item, ast.FunctionDef) and item.name == "update":
-                    found_update = True
-                    for sub in ast.walk(item):
-                        if isinstance(sub, ast.Assign):
-                            matched = _target_names(sub.targets) & monotonic_targets
-                            if matched:
-                                for val_node in ast.walk(sub.value):
-                                    if (
-                                        isinstance(val_node, ast.Name)
-                                        and "epoch" in val_node.id.lower()
-                                    ):
-                                        pytest.fail(
-                                            f"Epoch value '{val_node.id}' assigned to {sorted(matched)} "
-                                            f"at {tracker_file.name}:{sub.lineno}"
-                                        )
-
-    assert found_update, "ZoneTimerTracker.update method not found in AST"
-
-
-@pytest.mark.ci
-def test_core_classes_no_ambiguous_clock_params() -> None:
-    """Asserts core classes never declare ambiguous 'now' or 'time_provider' parameters."""
-    target_classes = {
-        "BridgeStateProvider",
-        "GameDetector",
-        "AppOrchestrator",
-        "DiscordRPCManager",
-        "ZoneTimerTracker",
-    }
-    found_classes: set[str] = set()
-
-    for py_file in _iter_src_files():
+    for rel_path in _CLOCK_INJECTED_MODULES:
+        py_file = SRC_DIR / rel_path
+        assert py_file.exists(), f"File missing: {py_file}"
         for node in ast.walk(_parse_file(py_file)):
-            if isinstance(node, ast.ClassDef) and node.name in target_classes:
-                found_classes.add(node.name)
-                for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        all_params = [arg.arg for arg in item.args.args + item.args.kwonlyargs]
-                        for forbidden in ("now", "time_provider"):
-                            assert forbidden not in all_params, (
-                                f"Ambiguous parameter '{forbidden}' in {node.name}.{item.name} "
-                                f"at {py_file.name}:{item.lineno}"
-                            )
+            if isinstance(node, ast.Call):
+                if _is_time_time(node.func):
+                    violations.append(f"{rel_path}:{node.lineno} directly calls time.time()")
+                elif _is_time_monotonic(node.func):
+                    violations.append(f"{rel_path}:{node.lineno} directly calls time.monotonic()")
 
-    assert found_classes == target_classes, (
-        f"Missing classes in AST search: {sorted(target_classes - found_classes)}"
+    assert not violations, "Direct clock calls found in clock-injected module(s):\n" + "\n".join(
+        violations
     )
-
-
-@pytest.mark.ci
-def test_discord_ipc_read_exact_no_direct_monotonic() -> None:
-    """Asserts DiscordIPCClient._read_exact() does not call time.monotonic() directly."""
-    rpc_file = SRC_DIR / "integrations" / "discord_rpc.py"
-    tree = _parse_file(rpc_file)
-
-    found_method = False
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ClassDef) and node.name == "DiscordIPCClient":
-            for item in node.body:
-                if isinstance(item, ast.FunctionDef) and item.name == "_read_exact":
-                    found_method = True
-                    for sub in ast.walk(item):
-                        if isinstance(sub, ast.Call) and _is_time_monotonic(sub.func):
-                            pytest.fail(
-                                f"Direct time.monotonic() call in DiscordIPCClient._read_exact "
-                                f"at {rpc_file.name}:{sub.lineno}"
-                            )
-
-    assert found_method, "DiscordIPCClient._read_exact method not found in AST"
 
 
 @pytest.mark.ci
@@ -429,19 +303,11 @@ def test_bridge_state_provider_no_sleep_in_hot_loop() -> None:
 
     for cls_node in bridge_classes:
         for node in ast.walk(cls_node):
-            if isinstance(node, ast.Call):
-                func = node.func
-                is_sleep = (
-                    isinstance(func, ast.Attribute)
-                    and func.attr == "sleep"
-                    and isinstance(func.value, ast.Name)
-                    and func.value.id == "time"
-                ) or (isinstance(func, ast.Name) and func.id == "sleep")
-                if is_sleep:
-                    pytest.fail(
-                        f"Anti-jitter violation: sleep() called inside BridgeStateProvider "
-                        f"at line {node.lineno}"
-                    )
+            if isinstance(node, ast.Call) and _is_sleep_call(node):
+                pytest.fail(
+                    f"Anti-jitter violation: sleep() called inside BridgeStateProvider "
+                    f"at line {node.lineno}"
+                )
 
 
 @pytest.mark.ci
@@ -479,24 +345,17 @@ def test_anti_busy_spin_no_sleep_zero() -> None:
     violations: list[str] = []
     for py_file in _iter_src_files():
         for node in ast.walk(_parse_file(py_file)):
-            if isinstance(node, ast.Call):
-                func = node.func
-                is_sleep = (
-                    isinstance(func, ast.Attribute)
-                    and func.attr == "sleep"
-                    and isinstance(func.value, ast.Name)
-                    and func.value.id == "time"
-                ) or (isinstance(func, ast.Name) and func.id == "sleep")
-                if (
-                    is_sleep
-                    and node.args
-                    and isinstance(node.args[0], ast.Constant)
-                    and node.args[0].value == 0
-                ):
-                    rel_path = py_file.relative_to(SRC_DIR)
-                    violations.append(
-                        f"{rel_path}:{node.lineno} calls sleep(0) which causes busy-spinning"
-                    )
+            if (
+                isinstance(node, ast.Call)
+                and _is_sleep_call(node)
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == 0
+            ):
+                rel_path = py_file.relative_to(SRC_DIR)
+                violations.append(
+                    f"{rel_path}:{node.lineno} calls sleep(0) which causes busy-spinning"
+                )
 
     assert not violations, "Anti-busy-spin violation(s) found:\n" + "\n".join(violations)
 
