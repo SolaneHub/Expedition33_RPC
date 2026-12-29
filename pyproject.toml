@@ -93,13 +93,12 @@ ignore = [
 "tests/**" = ["C901", "S101", "SLF001", "S105", "S311", "T201", "N802", "N818", "ANN001", "ANN201", "ANN202", "ERA001", "A002", "PT006", "PT011", "PT012", "PT018", "RUF001", "RUF005", "RUF043", "PLW0108", "B008"]
 "tools/**" = ["C901", "T201", "S110"]
 ".github/scripts/**" = ["C901", "T201", "S110"]
-"build_exe.py" = ["C901", "T201"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["expedition33_rpc"]
 
 [tool.pyright]
-include = ["src", "build_exe.py", "tests", "tools", ".github/scripts"]
+include = ["src", "tests", "tools", ".github/scripts"]
 
 extraPaths = [".", "src", ".github/scripts"]
 exclude = [

@@ -51,7 +51,7 @@ jobs:
         run: uv run python tools/run_matrix.py --tier release --strict-sla
 
       - name: Build Standalone Executable
-        run: uv run python build_exe.py
+        run: uv run python tools/build_exe.py
 
       - name: Run Smoke Test on Executable
         run: dist/Expedition33_RPC.exe --smoke-test

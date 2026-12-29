@@ -12,7 +12,7 @@ pytestmark = pytest.mark.ci
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SRC_ASSETS_DIR = PROJECT_ROOT / "src" / "expedition33_rpc" / "assets"
-BUILD_SCRIPT = PROJECT_ROOT / "build_exe.py"
+BUILD_SCRIPT = PROJECT_ROOT / "tools" / "build_exe.py"
 SMOKE_SCRIPT = PROJECT_ROOT / "src" / "expedition33_rpc" / "core" / "smoke.py"
 
 

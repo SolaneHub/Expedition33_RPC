@@ -22,7 +22,7 @@ def check_target_lock(target_path: str) -> None:
 
 
 def build() -> None:
-    root_dir = os.path.dirname(os.path.abspath(__file__))
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     expected_exe = (
         "dist/Expedition33_RPC.exe" if sys.platform == "win32" else "dist/Expedition33_RPC"
     )
