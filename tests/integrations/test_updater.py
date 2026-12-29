@@ -141,15 +141,34 @@ def test_version_parsing_and_comparison(cur: str, remote: str, expected_newer: b
 
 
 @pytest.mark.unit
-def test_updater_initial_and_checking_status_text() -> None:
+@pytest.mark.parametrize(
+    ("target_state", "available_update", "expected_text"),
+    [
+        (UpdateState.IDLE, None, "Check for Updates"),
+        (UpdateState.CHECKING, None, "Checking for Updates..."),
+        (UpdateState.UP_TO_DATE, None, "Version 1.0.0  [Up to Date]"),
+        (
+            UpdateState.AVAILABLE,
+            UpdateInfo(tag_name="v2.0.0", version_tuple=(2, 0, 0), html_url=_VALID_V2_URL),
+            "Update to v2.0.0",
+        ),
+        (UpdateState.ERROR, None, "Update Check Failed  [Click to Retry]"),
+    ],
+)
+def test_updater_status_text_by_state(
+    target_state: UpdateState,
+    available_update: UpdateInfo | None,
+    expected_text: str,
+) -> None:
     updater = AppUpdater(current_version="1.0.0")
-    assert updater.state == UpdateState.IDLE
-    assert updater.available_update is None
-    assert updater.error_message is None
-    assert updater.get_status_text() == "Check for Updates"
-
-    updater.state = UpdateState.CHECKING
-    assert updater.get_status_text() == "Checking for Updates..."
+    if target_state == UpdateState.IDLE:
+        assert updater.state == UpdateState.IDLE
+        assert updater.available_update is None
+        assert updater.error_message is None
+    else:
+        updater.state = target_state
+        updater.available_update = available_update
+    assert expected_text in updater.get_status_text()
 
 
 @pytest.mark.integration
@@ -364,7 +383,7 @@ def test_stress_updater_concurrent_hammering() -> None:
         _assert_no_updater_worker_threads()
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_stress_updater_rapid_cancel_and_multithreaded_cancel_hammer() -> None:
     """Rapid start-cancel cycling (25x) and 10-thread simultaneous cancel() hammer."""
     for _ in range(25):
@@ -396,44 +415,93 @@ def test_stress_updater_rapid_cancel_and_multithreaded_cancel_hammer() -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "valid_url",
+    ("raw_url", "expected_url", "expects_warning"),
     [
-        "https://github.com/SolaneHub/Expedition33_RPC",
-        "https://github.com/SolaneHub/Expedition33_RPC/releases/tag/v2.6.0",
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC",
+            "https://github.com/SolaneHub/Expedition33_RPC",
+            False,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC/releases/tag/v2.6.0",
+            "https://github.com/SolaneHub/Expedition33_RPC/releases/tag/v2.6.0",
+            False,
+        ),
+        ("javascript:alert(1)", DEFAULT_RELEASE_URL, True),
+        (
+            "http://github.com/SolaneHub/Expedition33_RPC/releases/latest",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://evil.com/SolaneHub/Expedition33_RPC/releases/latest",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com.evil.com/SolaneHub/Expedition33_RPC/releases/latest",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://user:pass@github.com/SolaneHub/Expedition33_RPC/releases/latest",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com:8443/SolaneHub/Expedition33_RPC/releases/latest",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC_fork/releases/latest",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC/../../other",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC/releases/%2e%2e/other",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC/releases/%252e%252e/other",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC/releases/%00/evil",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC\\releases",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        (
+            "https://github.com/SolaneHub/Expedition33_RPC/releases/latest\n",
+            DEFAULT_RELEASE_URL,
+            True,
+        ),
+        ("", DEFAULT_RELEASE_URL, True),
+        (None, DEFAULT_RELEASE_URL, True),
     ],
 )
-def test_validate_release_url_accepts_official_repo_urls(valid_url: str) -> None:
-    assert validate_release_url(valid_url) == valid_url
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    "hostile_url",
-    [
-        "javascript:alert(1)",
-        "http://github.com/SolaneHub/Expedition33_RPC/releases/latest",
-        "https://evil.com/SolaneHub/Expedition33_RPC/releases/latest",
-        "https://github.com.evil.com/SolaneHub/Expedition33_RPC/releases/latest",
-        "https://user:pass@github.com/SolaneHub/Expedition33_RPC/releases/latest",
-        "https://github.com:8443/SolaneHub/Expedition33_RPC/releases/latest",
-        "https://github.com/SolaneHub/Expedition33_RPC_fork/releases/latest",
-        "https://github.com/SolaneHub/Expedition33_RPC/../../other",
-        "https://github.com/SolaneHub/Expedition33_RPC/releases/%2e%2e/other",
-        "https://github.com/SolaneHub/Expedition33_RPC/releases/%252e%252e/other",
-        "https://github.com/SolaneHub/Expedition33_RPC/releases/%00/evil",
-        "https://github.com/SolaneHub/Expedition33_RPC\\releases",
-        "https://github.com/SolaneHub/Expedition33_RPC/releases/latest\n",
-        "",
-        None,
-    ],
-)
-def test_validate_release_url_rejects_hostile_urls(
-    hostile_url: str | None, caplog: pytest.LogCaptureFixture
+def test_validate_release_url(
+    raw_url: str | None,
+    expected_url: str,
+    expects_warning: bool,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(logging.WARNING):
-        sanitized = validate_release_url(hostile_url)
-    assert sanitized == DEFAULT_RELEASE_URL
-    assert any(record.levelno == logging.WARNING for record in caplog.records)
+        sanitized = validate_release_url(raw_url)
+    assert sanitized == expected_url
+    assert any(record.levelno == logging.WARNING for record in caplog.records) is expects_warning
 
 
 @pytest.mark.unit
@@ -683,7 +751,7 @@ def test_cancelled_in_flight_http_check_never_clobbers_newer_check() -> None:
     _assert_no_updater_worker_threads()
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_join_waits_for_earlier_slow_worker_after_newer_check_completes() -> None:
     """Starting a newer check must not orphan an earlier slow worker in join()."""
     gen1_entered, allow_gen1, gen1_exited = threading.Event(), threading.Event(), threading.Event()
@@ -728,7 +796,7 @@ def test_join_waits_for_earlier_slow_worker_after_newer_check_completes() -> Non
     _assert_no_updater_worker_threads()
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_join_enforces_cumulative_timeout_across_multiple_active_workers() -> None:
     """join(timeout) uses a cumulative monotonic deadline across all active threads."""
     first_entered, both_entered, release_all = (

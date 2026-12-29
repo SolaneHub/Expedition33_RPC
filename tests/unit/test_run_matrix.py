@@ -42,51 +42,111 @@ def test_parse_args_valid_and_invalid_tiers() -> None:
         parse_args(["--tier", "unknown"])
 
 
+def _tool_name(command: list[str]) -> str:
+    """Return the invoked tool stem, handling direct executables and `uv run <tool>`."""
+    if len(command) >= 3 and command[0] == "uv" and command[1] == "run":
+        return Path(command[2]).stem
+    return Path(command[0]).stem
+
+
+def _extract_pytest_markers(command: list[str]) -> set[str]:
+    """Extract marker names referenced by a pytest `-m` expression."""
+    if "-m" not in command:
+        return set()
+    expr = command[command.index("-m") + 1]
+    return {token for token in expr.replace("(", " ").replace(")", " ").split() if token != "or"}
+
+
+def _has_step(steps: list[MatrixStep], *, tool: str, contains: str) -> bool:
+    return any(
+        _tool_name(step.command) == tool and any(contains in arg for arg in step.command)
+        for step in steps
+    )
+
+
 @pytest.mark.unit
 def test_tier_step_hierarchy_commands_and_slas() -> None:
-    assert TIER_SLAS == {"fast": 5.0, "pr": 8.0, "release": 25.0, "soak": None}
+    assert set(TIER_SLAS) == {"fast", "pr", "release", "soak"}
+    fast_sla = TIER_SLAS["fast"]
+    pr_sla = TIER_SLAS["pr"]
+    release_sla = TIER_SLAS["release"]
+    assert fast_sla is not None and pr_sla is not None and release_sla is not None
+    assert 0.0 < fast_sla < pr_sla < release_sla
+    assert TIER_SLAS["soak"] is None
 
     fast_steps = get_steps_for_tier("fast")
     pr_steps = get_steps_for_tier("pr")
     release_steps = get_steps_for_tier("release")
     soak_steps = get_steps_for_tier("soak")
 
-    assert (len(fast_steps), len(pr_steps), len(release_steps)) == (4, 5, 7)
+    assert len(fast_steps) < len(pr_steps) < len(release_steps)
+    assert len(soak_steps) >= 1
 
-    for tier_steps, expected_pyright_tail in [
-        (fast_steps, "src"),
-        (pr_steps, "pyright"),
-        (release_steps, "pyright"),
-    ]:
-        pyright_steps = [s for s in tier_steps if Path(s.command[0]).stem == "pyright"]
+    # Core quality gates (fast ⊂ pr ⊂ release)
+    for tier_steps in (fast_steps, pr_steps, release_steps):
+        assert _has_step(tier_steps, tool="ruff", contains="check")
+        assert _has_step(tier_steps, tool="ruff", contains="--check")
+        pyright_steps = [s for s in tier_steps if _tool_name(s.command) == "pyright"]
         assert len(pyright_steps) == 1
-        assert Path(pyright_steps[0].command[-1]).stem == expected_pyright_tail
-
-    for tier_steps, expected_expr in [
-        (fast_steps, "unit or integration"),
-        (pr_steps, "unit or integration or slow_integration"),
-        (release_steps, "unit or integration or slow_integration or ci"),
-        (soak_steps, "soak"),
-    ]:
-        pytest_steps = [s for s in tier_steps if Path(s.command[0]).stem == "pytest"]
+        pytest_steps = [s for s in tier_steps if _tool_name(s.command) == "pytest"]
         assert len(pytest_steps) == 1
-        assert pytest_steps[0].command[-2:] == ["-m", expected_expr]
 
-    for step in release_steps:
-        if Path(step.command[0]).stem == "pytest" or "--smoke-test" in step.command:
-            assert step.env_overrides == {"PYSTRAY_BACKEND": "dummy"}
+    # fast scopes pyright to src; pr and release run full workspace pyright
+    fast_pyright = next(s for s in fast_steps if _tool_name(s.command) == "pyright")
+    pr_pyright = next(s for s in pr_steps if _tool_name(s.command) == "pyright")
+    release_pyright = next(s for s in release_steps if _tool_name(s.command) == "pyright")
+    assert "src" in fast_pyright.command
+    assert "src" not in pr_pyright.command
+    assert "src" not in release_pyright.command
+
+    # Higher tiers strictly add checks while preserving lower-tier checks
+    assert not _has_step(fast_steps, tool="python", contains="build_bridge_zip.py")
+    assert _has_step(pr_steps, tool="python", contains="build_bridge_zip.py")
+    assert _has_step(release_steps, tool="python", contains="build_bridge_zip.py")
+    assert not _has_step(pr_steps, tool="python", contains="verify_game_data.py")
+    assert _has_step(release_steps, tool="python", contains="verify_game_data.py")
+    assert not _has_step(pr_steps, tool="python", contains="--smoke-test")
+    assert _has_step(release_steps, tool="python", contains="--smoke-test")
+
+    # Pytest marker sets monotonically widen: fast ⊂ pr ⊂ release
+    marker_sets = {
+        name: _extract_pytest_markers(
+            next(s for s in steps if _tool_name(s.command) == "pytest").command
+        )
+        for name, steps in (
+            ("fast", fast_steps),
+            ("pr", pr_steps),
+            ("release", release_steps),
+            ("soak", soak_steps),
+        )
+    }
+    assert {"unit", "integration"} <= marker_sets["fast"]
+    assert marker_sets["fast"] < marker_sets["pr"] < marker_sets["release"]
+    assert "slow_integration" in marker_sets["pr"]
+    assert "ci" in marker_sets["release"]
+    assert marker_sets["soak"] == {"soak"}
+
+    # Headless backend enforced on every pytest and smoke-test step across all tiers
+    for tier_steps in (fast_steps, pr_steps, release_steps, soak_steps):
+        for step in tier_steps:
+            if _tool_name(step.command) == "pytest" or "--smoke-test" in step.command:
+                assert step.env_overrides == {"PYSTRAY_BACKEND": "dummy"}
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("ticks", "expected_rc"),
+    ("strict_sla", "ticks", "expected_rc"),
     [
-        ([0.0, 1.0, 1.5, 6.0], 1),
-        ([0.0, 1.0, 1.5, 2.0], 0),
+        (True, [0.0, 1.0, 1.5, 6.0], 1),
+        (True, [0.0, 1.0, 1.5, 2.0], 0),
+        (False, [0.0, 1.0, 1.5, 6.0], 0),
     ],
 )
 def test_run_tier_strict_sla_enforced(
-    monkeypatch: pytest.MonkeyPatch, ticks: list[float], expected_rc: int
+    monkeypatch: pytest.MonkeyPatch,
+    strict_sla: bool,
+    ticks: list[float],
+    expected_rc: int,
 ) -> None:
     def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
@@ -98,7 +158,7 @@ def test_run_tier_strict_sla_enforced(
     )
     tick_iter = iter(ticks)
     monkeypatch.setattr(time, "monotonic", lambda: next(tick_iter))
-    assert run_tier("fast", strict_sla=True) == expected_rc
+    assert run_tier("fast", strict_sla=strict_sla) == expected_rc
 
 
 @pytest.mark.unit

@@ -10,14 +10,16 @@ import subprocess
 import time
 import zipfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from tests.harness.bridge_contract_verifier import BridgeContractInspector
+from tests.harness.fake_process import FakeProcess
+from tests.harness.fake_services import FakeWinreg
 
 from expedition33_rpc.core.resources import get_resource_path
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
-from expedition33_rpc.integrations import bridge_installer
+from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
 from expedition33_rpc.integrations.bridge_installer import (
     find_game_win64_directory,
     install_bridge,
@@ -208,20 +210,21 @@ def test_find_game_win64_directory_parses_synthetic_libraryfolders_vdf(tmp_path:
     vdf_file = steamapps_dir / "libraryfolders.vdf"
     vdf_file.write_text(vdf_content, encoding="utf-8")
 
-    mock_winreg = MagicMock()
-    mock_winreg.HKEY_CURRENT_USER = 1
-    mock_winreg.HKEY_LOCAL_MACHINE = 2
-    mock_key = MagicMock()
-    mock_winreg.OpenKey.return_value.__enter__.return_value = mock_key
-    mock_winreg.QueryValueEx.return_value = (str(steam_root), 1)
+    fake_winreg = FakeWinreg(
+        initial={
+            (FakeWinreg.HKEY_CURRENT_USER, r"Software\Valve\Steam"): {
+                "SteamPath": (str(steam_root), FakeWinreg.REG_SZ)
+            }
+        }
+    )
+    resolver = SteamCompatResolver(winreg_module=fake_winreg)
 
-    with (
-        patch.object(bridge_installer, "winreg", mock_winreg),
-        patch("psutil.process_iter", return_value=[]),
-    ):
-        result = find_game_win64_directory()
-        assert result is not None
-        assert os.path.normpath(str(result)) == os.path.normpath(str(game_win64))
+    result = find_game_win64_directory(
+        process_scanner=list,
+        steam_resolver=resolver,
+    )
+    assert result is not None
+    assert os.path.normpath(str(result)) == os.path.normpath(str(game_win64))
 
 
 def test_bridge_lua_syntax_validity() -> None:
@@ -344,14 +347,14 @@ def test_find_game_win64_directory_from_wingdk_process(tmp_path: Path) -> None:
     fake_exe = fake_wingdk_dir / "Sandfall-WinGDK-Shipping.exe"
     fake_exe.touch()
 
-    mock_proc = MagicMock()
-    mock_proc.name.return_value = "Sandfall-WinGDK-Shipping.exe"
-    mock_proc.exe.return_value = str(fake_exe)
+    fake_proc = FakeProcess(
+        name="Sandfall-WinGDK-Shipping.exe",
+        exe_path=str(fake_exe),
+    )
 
-    with patch("psutil.process_iter", return_value=[mock_proc]):
-        res = find_game_win64_directory()
-        assert res is not None
-        assert os.path.normpath(res) == os.path.normpath(str(fake_wingdk_dir))
+    res = find_game_win64_directory(process_scanner=lambda: [fake_proc])
+    assert res is not None
+    assert os.path.normpath(res) == os.path.normpath(str(fake_wingdk_dir))
 
 
 def test_install_bridge_zip_slip_prevention(tmp_path: Path) -> None:

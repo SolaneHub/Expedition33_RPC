@@ -12,7 +12,7 @@ from tests.harness.game_session import GameSessionSimulator
 from tools.simulate_telemetry import SCENARIOS, main, play_scenario, write_telemetry
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_write_telemetry_atomic_and_schema(tmp_path: Path) -> None:
     target_file = tmp_path / "expedition33_status.json"
     payload = write_telemetry(
@@ -58,7 +58,7 @@ def test_write_telemetry_atomic_and_schema(tmp_path: Path) -> None:
     assert json.loads(target_file.read_text(encoding="utf-8"))["enemies"] == enemies
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_simulate_telemetry_cli_main_write_and_non_combat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -119,7 +119,7 @@ def test_simulate_telemetry_cli_main_write_and_non_combat(
     assert data_nc["checkpoint"] == "Camp"
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_simulate_telemetry_cli_main_clean(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -137,7 +137,7 @@ def test_simulate_telemetry_cli_main_clean(
     assert "does not exist" in capsys.readouterr().out
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_simulate_telemetry_cli_loop_and_list_scenarios(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -175,7 +175,7 @@ def test_simulate_telemetry_cli_loop_and_list_scenarios(
         assert name in list_out
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_simulate_telemetry_scenario_definitions() -> None:
     assert "boss_fight" in SCENARIOS and "tower_climb" in SCENARIOS
 
@@ -200,7 +200,7 @@ def test_simulate_telemetry_scenario_definitions() -> None:
     assert tower_steps[2].tower_trial in ((1, 3), [1, 3], "Stage 1, Trial 3")
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 @pytest.mark.parametrize(
     ("scenario_name", "expected_zone", "expected_combat", "expected_tokens"),
     [
@@ -246,7 +246,7 @@ def test_simulate_telemetry_play_scenario_di(
     assert f"Scenario '{scenario_name}' completed." in joined
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_simulate_telemetry_play_scenario_loop_interrupt_and_invalid(tmp_path: Path) -> None:
     target_file = tmp_path / "expedition33_status.json"
     logs: list[str] = []
@@ -267,7 +267,7 @@ def test_simulate_telemetry_play_scenario_loop_interrupt_and_invalid(tmp_path: P
         play_scenario("non_existent", tmp_path / "telemetry.json")
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_game_session_simulator_storyboard_playback() -> None:
     with GameSessionSimulator() as session:
         session.start_game()

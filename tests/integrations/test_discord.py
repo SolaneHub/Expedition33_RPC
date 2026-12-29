@@ -183,7 +183,7 @@ def test_discord_ipc_loopback_handshake_activity_clear_and_recovery() -> None:
         assert "test_client_123" in client_ids and "client_2" in client_ids
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_discord_rpc_manager_loopback_lifecycle_rapid_reconnect_and_failure() -> None:
     with MockDiscordServer() as server:
         client = DiscordIPCClient(client_id="manager_test", custom_pipe_path=server.pipe_path)
@@ -253,7 +253,7 @@ def test_discord_rpc_manager_injected_client_retention() -> None:
     assert manager.is_connected is True
 
 
-@pytest.mark.integration
+@pytest.mark.slow_integration
 def test_discord_ipc_client_and_orchestrator_freeze_chaos() -> None:
     with MockDiscordServer(simulate_freeze=True) as server:
         start = time.perf_counter()

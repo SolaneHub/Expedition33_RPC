@@ -30,9 +30,6 @@ from expedition33_rpc.integrations.discord_rpc import (
 )
 from expedition33_rpc.ui.tray_app import ExpeditionTrayApp
 
-pytestmark = pytest.mark.integration
-
-
 type SimulatedDiscordFixture = tuple[DiscordPipeSimulator, DiscordIPCClient, DiscordRPCManager]
 
 
@@ -57,6 +54,7 @@ def session() -> Generator[GameSessionSimulator]:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.integration
 def test_timeline_menu_to_combat_and_return_to_menu(
     session: GameSessionSimulator, simulated_discord: SimulatedDiscordFixture
 ) -> None:
@@ -106,6 +104,7 @@ def test_timeline_menu_to_combat_and_return_to_menu(
     assert frame4["args"]["activity"]["state"] == "Title Screen"
 
 
+@pytest.mark.integration
 def test_timeline_death_reload_telemetry(session: GameSessionSimulator) -> None:
     """Simulates player death in combat and checkpoint reload via Bridge telemetry without process restart."""
     session.start_game()
@@ -132,6 +131,7 @@ def test_timeline_death_reload_telemetry(session: GameSessionSimulator) -> None:
     assert st2.in_combat is False
 
 
+@pytest.mark.integration
 def test_timeline_discord_ipc_disconnect_and_reconnect_during_gameplay(
     session: GameSessionSimulator, simulated_discord: SimulatedDiscordFixture
 ) -> None:
@@ -169,6 +169,7 @@ def test_timeline_discord_ipc_disconnect_and_reconnect_during_gameplay(
     assert frame["args"]["activity"]["details"] == "Fighting: Duollistes"
 
 
+@pytest.mark.integration
 def test_unified_orchestrator_e2e_simulation(tmp_path: Path) -> None:
     """Verifies end-to-end integration pipeline: GameSessionSimulator -> AppOrchestrator -> MockDiscordServer.
 
@@ -279,6 +280,7 @@ def test_unified_orchestrator_e2e_simulation(tmp_path: Path) -> None:
         assert rpc_manager.is_connected is False
 
 
+@pytest.mark.integration
 def test_bridge_heartbeat_timeout_clears_zombie_combat_presence(tmp_path: Path) -> None:
     """Verifies that stale telemetry (>5s old) expires and does not transmit zombie combat state to Discord."""
     settings_file = tmp_path / "e2e_settings.json"
@@ -336,6 +338,7 @@ def test_bridge_heartbeat_timeout_clears_zombie_combat_presence(tmp_path: Path) 
         orchestrator.stop()
 
 
+@pytest.mark.slow_integration
 def test_async_concurrent_orchestrator_e2e_simulation(tmp_path: Path) -> None:
     """Verifies real concurrent lifecycle where orchestrator runs asynchronously on a background worker thread."""
     pipe = DiscordPipeSimulator(auto_respond_set_activity=True)
@@ -501,6 +504,7 @@ def _verify_binary_frames(
     return frames
 
 
+@pytest.mark.integration
 def test_dry_run_full_lifecycle_with_binary_wire_frame_verification(
     tmp_path: Path,
 ) -> None:
@@ -653,6 +657,7 @@ def test_dry_run_full_lifecycle_with_binary_wire_frame_verification(
         orchestrator.stop()
 
 
+@pytest.mark.integration
 def test_dry_run_infinite_tower_progression_binary_framing(tmp_path: Path) -> None:
     """Verifies multi-trial progression in Infinite Tower and wire encoding integrity."""
     pipe = DiscordPipeSimulator(auto_respond_set_activity=True)

@@ -77,7 +77,7 @@ def tray_fixture(tmp_path: Path) -> Iterator[TrayFixture]:
         yield app, orchestrator, harness, fake_icon, selected_folder
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_tray_menu_structure_inspection(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, _icon, _selected_folder = tray_fixture
 
@@ -94,7 +94,7 @@ def test_tray_menu_structure_inspection(tray_fixture: TrayFixture) -> None:
     assert any("Exit" in lbl for lbl in labels)
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_tray_menu_action_toggle_anti_spoiler(
     tray_fixture: TrayFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -110,7 +110,7 @@ def test_tray_menu_action_toggle_anti_spoiler(
     assert captured.err == ""
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_tray_menu_action_toggle_bridge(tray_fixture: TrayFixture) -> None:
     app, orchestrator, harness, icon, _selected_folder = tray_fixture
     assert orchestrator.is_bridge_installed() is False
@@ -121,7 +121,7 @@ def test_tray_menu_action_toggle_bridge(tray_fixture: TrayFixture) -> None:
     assert icon.update_menu_calls >= 1
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_tray_menu_action_toggle_startup(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, icon, _selected_folder = tray_fixture
     assert orchestrator.is_startup_enabled() is False
@@ -131,7 +131,7 @@ def test_tray_menu_action_toggle_startup(tray_fixture: TrayFixture) -> None:
     assert icon.update_menu_calls >= 1
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_tray_menu_action_update_click(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, _icon, _selected_folder = tray_fixture
     fake_updater = orchestrator.updater
@@ -141,7 +141,7 @@ def test_tray_menu_action_update_click(tray_fixture: TrayFixture) -> None:
     assert fake_updater.state in (UpdateState.IDLE, UpdateState.CHECKING, UpdateState.UP_TO_DATE)
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_tray_menu_action_exit(tray_fixture: TrayFixture) -> None:
     _app, orchestrator, harness, icon, _selected_folder = tray_fixture
 
@@ -314,7 +314,7 @@ def test_tray_app_folder_picker_di_selected_and_cancelled(tmp_path: Path) -> Non
     assert orchestrator_cancel.is_bridge_installed() is False
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_tray_app_action_exit_cumulative_monotonic_deadline_deterministic(
     tmp_path: Path,
 ) -> None:
@@ -521,7 +521,7 @@ def test_tray_app_toggle_bridge_worker_exception_still_refreshes_menu(
     assert fake_icon.update_menu_calls >= 1
 
 
-@pytest.mark.unit
+@pytest.mark.integration
 def test_tray_app_run_initializes_icon_before_orchestrator_start(tmp_path: Path) -> None:
     """Verifies run() constructs self.icon before orchestrator.start() so early events are not lost."""
     clock = DualClockHarness()
