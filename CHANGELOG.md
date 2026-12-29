@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.9.4] - 2026-12-29
+
+### Changed
+- Relocated `build_exe.py` under `tools/` and moved architecture/legal documentation under `docs/` with synced references (`8b04d99`, `24f7572`).
+- Added monthly Dependabot configuration and auto-merge workflow, and updated `astral-sh/setup-uv`, `ruff`, `pytest`, and `pillow` (`12.3.0` → `13.0.0`).
+- Added optional `registry` dependency injection parameter to `core/startup.py` helpers for isolated testing.
+- Consolidated clock-decoupling AST invariants and trimmed redundant test assertions across unit, integration, e2e, and UI suites.
+
 ## [v2.9.3] - 2026-12-26
 
 ### Changed
