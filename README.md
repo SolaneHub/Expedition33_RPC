@@ -102,10 +102,10 @@ uv run python tools/run_matrix.py --tier fast
 uv run python tools/run_matrix.py --tier release
 
 # Build standalone executable
-uv run python build_exe.py
+uv run python tools/build_exe.py
 ```
 
-Detailed architectural blueprints and system contracts are documented in [ARCHITECTURE.md](ARCHITECTURE.md). For contributor guidelines and agent directives, refer to [AGENTS.md](AGENTS.md).
+Detailed architectural blueprints and system contracts are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For contributor guidelines and agent directives, refer to [AGENTS.md](AGENTS.md).
 
 ---
 

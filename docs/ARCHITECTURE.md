@@ -7,7 +7,7 @@ This document defines the architectural mental model, module hierarchy, state ma
 ## 1. 5-Minute Mental Model
 
 <p align="center">
-  <img src="docs/architecture_pipeline.svg" alt="Expedition 33 End-to-End Telemetry Pipeline" width="100%">
+  <img src="architecture_pipeline.svg" alt="Expedition 33 End-to-End Telemetry Pipeline" width="100%">
 </p>
 
 The application operates as a deterministic, unidirectional data pipeline:
@@ -92,11 +92,11 @@ The internal module hierarchy strictly conforms to a 6-tier Directed Acyclic Gra
 ## 3. Asynchronous State Machine & Invariant Guarantees
 
 <p align="center">
-  <img src="docs/architecture_state_machine.svg" alt="Expedition 33 Resilient State Machine & Invariant Guarantees" width="100%">
+  <img src="architecture_state_machine.svg" alt="Expedition 33 Resilient State Machine & Invariant Guarantees" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/architecture_threading.svg" alt="Expedition 33 Threading & Platform Abstraction" width="100%">
+  <img src="architecture_threading.svg" alt="Expedition 33 Threading & Platform Abstraction" width="100%">
 </p>
 
 The application runtime maintains resilient execution across host process faults through strict invariant handling:
@@ -236,9 +236,9 @@ Startup persistence is registered under `HKEY_CURRENT_USER` (requiring zero admi
 | **Payload Value** | `"C:\Path\To\Expedition33_RPC.exe"` *(points to `pythonw.exe` in development)* |
 In development mode, points to `pythonw.exe` to suppress console allocation.
 
-### 4.5. Standalone Packaging SSOT (`build_exe.py`), `settings.json` & `bridge.zip` Pinning
-`build_exe.py` serves as the exclusive Single Source of Truth generator for building the standalone production executable via PyInstaller.
-Manual `.spec` file generation is formally deprecated and eliminated; all compilation flags, bundle metadata, and static asset inclusions (`icon.ico`, `icon.png`, `bridge.zip`, `game_data.json`) are programmatically declared and enforced in `build_exe.py` with parity verified by `tests/ci/test_build_packaging_parity.py`.
+### 4.5. Standalone Packaging SSOT (`tools/build_exe.py`), `settings.json` & `bridge.zip` Pinning
+`tools/build_exe.py` serves as the exclusive Single Source of Truth generator for building the standalone production executable via PyInstaller.
+Manual `.spec` file generation is formally deprecated and eliminated; all compilation flags, bundle metadata, and static asset inclusions (`icon.ico`, `icon.png`, `bridge.zip`, `game_data.json`) are programmatically declared and enforced in `tools/build_exe.py` with parity verified by `tests/ci/test_build_packaging_parity.py`.
 
 - **`settings.json` (`SETTINGS_SCHEMA_VERSION = 1`)**: User preferences are persisted atomically with a backward-compatible `schema_version` integer field; unknown keys in existing files are preserved across loads and saves.
 - **`assets/bridge.zip` SHA-256 Pinning**: `tools/build_bridge_zip.py --check` enforces exact SHA-256 parity for `bridge/scripts/main.lua` and pins the 4 preserved upstream UE4SS entries (`dwmapi.dll`, `ue4ss/UE4SS.dll`, `ue4ss/UE4SS-settings.ini`, `ue4ss/Mods/mods.txt`) against `PINNED_PRESERVED_SHA256`.

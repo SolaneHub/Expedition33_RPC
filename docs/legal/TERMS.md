@@ -7,7 +7,7 @@
 ---
 
 ## 1. Acceptance of Terms
-By downloading, running, or distributing **Expedition33_RPC** ("the Application"), you agree to be bound by these Terms of Service, the Discord Developer Terms of Service, and the project's [MIT with Attribution License](LICENSE).
+By downloading, running, or distributing **Expedition33_RPC** ("the Application"), you agree to be bound by these Terms of Service, the Discord Developer Terms of Service, and the project's [MIT with Attribution License](../../LICENSE).
 
 ## 2. Intended Use
 The Application is a non-intrusive, open-source desktop companion utility designed to project rich, real-time game status information from *Clair Obscur: Expedition 33* onto the user's personal Discord profile.
