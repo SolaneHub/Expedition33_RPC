@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import logging
 import os
 import sys
+from typing import Any
 
 from expedition33_rpc.core.platform import (
     winreg,
@@ -26,12 +29,12 @@ def get_current_executable_command() -> str:
     return f'"{target_py}" -m expedition33_rpc'
 
 
-def is_startup_enabled() -> bool:
+def is_startup_enabled(registry: Any = winreg) -> bool:
     """Checks if the application is registered to run on Windows startup and the target binary exists."""
-    if winreg is None:
+    if registry is None:
         return False
     val = winreg_read_value(
-        getattr(winreg, "HKEY_CURRENT_USER", None), RUN_KEY, APP_NAME, winreg_module=winreg
+        getattr(registry, "HKEY_CURRENT_USER", None), RUN_KEY, APP_NAME, winreg_module=registry
     )
     if not val:
         return False
@@ -44,37 +47,37 @@ def is_startup_enabled() -> bool:
     return os.path.exists(clean_path)
 
 
-def set_startup_enabled(enable: bool) -> bool:
+def set_startup_enabled(enable: bool, registry: Any = winreg) -> bool:
     """Enables or disables automatic startup with Windows."""
-    if winreg is None:
+    if registry is None:
         return False
-    hkey = getattr(winreg, "HKEY_CURRENT_USER", None)
+    hkey = getattr(registry, "HKEY_CURRENT_USER", None)
     if enable:
         cmd = get_current_executable_command()
-        return winreg_set_value(hkey, RUN_KEY, APP_NAME, cmd, winreg_module=winreg)
-    return winreg_delete_value(hkey, RUN_KEY, APP_NAME, winreg_module=winreg)
+        return winreg_set_value(hkey, RUN_KEY, APP_NAME, cmd, winreg_module=registry)
+    return winreg_delete_value(hkey, RUN_KEY, APP_NAME, winreg_module=registry)
 
 
-def sync_startup_path() -> None:
+def sync_startup_path(registry: Any = winreg) -> None:
     """If startup is enabled, ensures the registered path matches the current location of the executable."""
-    if winreg is None:
+    if registry is None:
         return
     val = winreg_read_value(
-        getattr(winreg, "HKEY_CURRENT_USER", None), RUN_KEY, APP_NAME, winreg_module=winreg
+        getattr(registry, "HKEY_CURRENT_USER", None), RUN_KEY, APP_NAME, winreg_module=registry
     )
 
     if val:
         current_cmd = get_current_executable_command()
         if val.strip() != current_cmd.strip():
-            set_startup_enabled(True)
+            set_startup_enabled(True, registry=registry)
             logger.info("[Startup] Synced startup path to: %s", current_cmd)
 
 
-def toggle_startup() -> bool:
+def toggle_startup(registry: Any = winreg) -> bool:
     """Toggles the current Windows startup state and returns the resulting state."""
-    new_state = not is_startup_enabled()
-    if not set_startup_enabled(new_state):
-        return is_startup_enabled()
+    new_state = not is_startup_enabled(registry=registry)
+    if not set_startup_enabled(new_state, registry=registry):
+        return is_startup_enabled(registry=registry)
     return new_state
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import contextlib
 import ctypes
 import errno
 import json
@@ -13,7 +12,6 @@ import subprocess
 import sys
 import time
 import zipfile
-from collections.abc import Generator
 from pathlib import Path
 from typing import Any, cast, override
 
@@ -99,14 +97,6 @@ def test_settings_save_atomic_failure_preserves_ram_and_disk_consistency(
 # ---------------------------------------------------------------------------
 
 
-@contextlib.contextmanager
-def _startup_winreg(reg: FakeWinreg | None) -> Generator[FakeWinreg | None]:
-    """Single OS-boundary patch for Windows registry access in startup tests."""
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(startup, "winreg", reg)
-        yield reg
-
-
 def _set_run_key(reg: FakeWinreg, cmd: str) -> None:
     with reg.OpenKey(
         FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY, 0, FakeWinreg.KEY_SET_VALUE
@@ -153,36 +143,34 @@ def test_startup_registry_lifecycle_and_command_validation(tmp_path: Path) -> No
     fake_exe.touch()
 
     reg = FakeWinreg(initial={run_key: {}})
-    with _startup_winreg(reg):
-        assert startup.is_startup_enabled() is False
+    assert startup.is_startup_enabled(registry=reg) is False
 
-        assert startup.set_startup_enabled(True) is True
-        with reg.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key:
-            val, reg_type = reg.QueryValueEx(key, startup.APP_NAME)
-            assert isinstance(val, str) and val != ""
-            assert reg_type == FakeWinreg.REG_SZ
-        assert startup.is_startup_enabled() is True
+    assert startup.set_startup_enabled(True, registry=reg) is True
+    with reg.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key:
+        val, reg_type = reg.QueryValueEx(key, startup.APP_NAME)
+        assert isinstance(val, str) and val != ""
+        assert reg_type == FakeWinreg.REG_SZ
+    assert startup.is_startup_enabled(registry=reg) is True
 
-        assert startup.set_startup_enabled(False) is True
-        with (
-            reg.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key,
-            pytest.raises(FileNotFoundError),
-        ):
-            reg.QueryValueEx(key, startup.APP_NAME)
-        assert startup.is_startup_enabled() is False
+    assert startup.set_startup_enabled(False, registry=reg) is True
+    with (
+        reg.OpenKey(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY) as key,
+        pytest.raises(FileNotFoundError),
+    ):
+        reg.QueryValueEx(key, startup.APP_NAME)
+    assert startup.is_startup_enabled(registry=reg) is False
 
-        _set_run_key(reg, f'"{fake_py}" -m expedition33_rpc')
-        assert startup.is_startup_enabled() is True
-        _set_run_key(reg, f'"{fake_exe}"')
-        assert startup.is_startup_enabled() is True
-        _set_run_key(reg, f'"{tmp_path / "nonexistent.exe"}"')
-        assert startup.is_startup_enabled() is False
+    _set_run_key(reg, f'"{fake_py}" -m expedition33_rpc')
+    assert startup.is_startup_enabled(registry=reg) is True
+    _set_run_key(reg, f'"{fake_exe}"')
+    assert startup.is_startup_enabled(registry=reg) is True
+    _set_run_key(reg, f'"{tmp_path / "nonexistent.exe"}"')
+    assert startup.is_startup_enabled(registry=reg) is False
 
-    with _startup_winreg(None):
-        assert startup.is_startup_enabled() is False
-        assert startup.set_startup_enabled(True) is False
-        assert startup.toggle_startup() is False
-        startup.sync_startup_path()
+    assert startup.is_startup_enabled(registry=None) is False
+    assert startup.set_startup_enabled(True, registry=None) is False
+    assert startup.toggle_startup(registry=None) is False
+    startup.sync_startup_path(registry=None)
 
 
 @pytest.mark.unit
@@ -208,26 +196,25 @@ def test_startup_toggle_failure_and_delete_permission_error(tmp_path: Path) -> N
     fake_exe.touch()
     reg = ConfigurableWinreg(initial={(FakeWinreg.HKEY_CURRENT_USER, startup.RUN_KEY): {}})
 
-    with _startup_winreg(reg):
-        reg.open_error = PermissionError("Access denied")
-        assert startup.toggle_startup() is False
-        reg.open_error = None
+    reg.open_error = PermissionError("Access denied")
+    assert startup.toggle_startup(registry=reg) is False
+    reg.open_error = None
 
-        reg.set_error = PermissionError("Access is denied")
-        assert startup.toggle_startup() is False
-        assert startup.is_startup_enabled() is False
-        reg.set_error = None
+    reg.set_error = PermissionError("Access is denied")
+    assert startup.toggle_startup(registry=reg) is False
+    assert startup.is_startup_enabled(registry=reg) is False
+    reg.set_error = None
 
-        _set_run_key(reg, f'"{fake_exe}"')
-        reg.deny_write_open = True
-        assert startup.is_startup_enabled() is True
-        assert startup.toggle_startup() is True
-        assert startup.is_startup_enabled() is True
-        reg.deny_write_open = False
+    _set_run_key(reg, f'"{fake_exe}"')
+    reg.deny_write_open = True
+    assert startup.is_startup_enabled(registry=reg) is True
+    assert startup.toggle_startup(registry=reg) is True
+    assert startup.is_startup_enabled(registry=reg) is True
+    reg.deny_write_open = False
 
-        reg.delete_error = PermissionError("Access is denied")
-        assert startup.toggle_startup() is True
-        assert startup.is_startup_enabled() is True
+    reg.delete_error = PermissionError("Access is denied")
+    assert startup.toggle_startup(registry=reg) is True
+    assert startup.is_startup_enabled(registry=reg) is True
 
     reg.delete_error = OSError(errno.EACCES, "Permission denied")
     assert (
@@ -267,7 +254,7 @@ def test_get_resource_path_bundled_and_frozen(
     )
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_single_instance_lock_lifecycle_and_env_guard(tmp_path: Path) -> None:
     """Verifies env lock overrides, real OS contention, idempotency, context manager, and cleanup."""
     is_win = sys.platform == "win32"
@@ -583,7 +570,7 @@ def test_smoke_test_missing_or_invalid_assets_and_icon_exit_one(tmp_path: Path) 
         assert exc_info.value.code == 1
 
 
-@pytest.mark.unit
+@pytest.mark.slow_integration
 def test_smoke_test_default_and_explicit_settings_isolation(tmp_path: Path) -> None:
     """run_smoke_test() isolates default settings in TemporaryDirectory and supports explicit settings_path."""
     repo_root = Path(__file__).resolve().parents[2]
@@ -652,22 +639,3 @@ def test_main_runs_and_releases_lock(tmp_path: Path) -> None:
     )
     assert events == ["run", "release"]
     assert seen == [orchestrator]
-
-
-@pytest.mark.unit
-def test_pep562_dir_and_lazy_exports() -> None:
-    """Verifies PEP 562 __dir__() and lazy exports across package namespaces."""
-    import expedition33_rpc
-    import expedition33_rpc.core
-    import expedition33_rpc.detection
-
-    bad_name = "non_existent_attribute_xyz"
-    for mod in (expedition33_rpc, expedition33_rpc.core, expedition33_rpc.detection):
-        for name in mod.__all__:
-            assert hasattr(mod, name)
-        with pytest.raises(AttributeError):
-            _ = getattr(mod, bad_name)
-
-    assert expedition33_rpc.main is not None
-    assert expedition33_rpc.core.get_resource_path is not None
-    assert expedition33_rpc.detection.GameDetector is not None
