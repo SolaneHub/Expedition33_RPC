@@ -34,8 +34,18 @@ def _run_discord_frame_fuzz(count: int, seed: int) -> None:
             ):
                 _opcode, _payload = DiscordFrameCodec.decode(raw)
         pipe = DiscordPipeSimulator()
-        client = DiscordIPCClient(client_id="1234567890")
-        client.transport = pipe
+        pipe.queue_raw(raw)
+        client = DiscordIPCClient(client_id="1234567890", transport=pipe)
+        with contextlib.suppress(
+            ValueError,
+            ConnectionError,
+            OSError,
+            TimeoutError,
+            struct.error,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ):
+            client.connect()
         client.close()
 
 
@@ -58,8 +68,9 @@ def _run_sav_blob_fuzz(tmp_path: Path, count: int, seed: int) -> None:
     blobs = generate_mutated_sav_blobs(count=count, seed=seed)
     for blob in blobs:
         save_file.write_bytes(blob)
-        result = reader.get_latest_save_dir()
-        assert result is None or isinstance(result, str)
+        reader.reset()
+        result = reader.resolve_checkpoint_for_zone("Level_SpringMeadows", "Spring Meadows")
+        assert isinstance(result, str)
 
 
 @pytest.mark.slow_integration

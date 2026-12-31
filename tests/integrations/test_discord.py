@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import logging
-import struct
 import sys
 import threading
 import time
@@ -51,45 +49,6 @@ def _bogus_pipe_path() -> str:
 # ---------------------------------------------------------------------------
 # Unit Tests (Mock Pipe Simulator)
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-def test_wire_protocol_framing_handshake_and_set_activity() -> None:
-    pipe = DiscordPipeSimulator()
-    pipe.queue_response({"cmd": "DISPATCH", "evt": "READY", "data": {}})
-    pipe.queue_response({"cmd": "SET_ACTIVITY", "data": {}})
-
-    client = DiscordIPCClient(client_id="123456789", transport=pipe)
-    assert client.connect() is True
-    assert client.is_connected is True
-
-    written = bytes(pipe.written_data)
-    out_op, out_len = struct.unpack("<II", written[:8])
-    assert out_op == OP_HANDSHAKE
-    out_body = json.loads(written[8 : 8 + out_len].decode("utf-8"))
-    assert out_body == {"v": 1, "client_id": "123456789"}
-
-    assert (
-        client.set_activity(
-            pid=9999,
-            state="Exploring Old Lumiere",
-            details="In Combat with Duollistes",
-            start_timestamp=1700000000,
-            large_image="logo",
-            large_text="Expedition 33",
-        )
-        is True
-    )
-
-    frames = pipe.drain_all_frames()
-    assert len(frames) == 2
-    op, body = frames[1]
-    assert op == OP_FRAME
-    assert body["cmd"] == "SET_ACTIVITY"
-    assert body["args"]["pid"] == 9999
-    assert body["args"]["activity"]["state"] == "Exploring Old Lumiere"
-    assert body["args"]["activity"]["details"] == "In Combat with Duollistes"
-    assert body["args"]["activity"]["timestamps"]["start"] == 1700000000
 
 
 @pytest.mark.unit
@@ -175,8 +134,12 @@ def test_discord_ipc_loopback_handshake_activity_clear_and_recovery() -> None:
 
         frames = server.get_frames()
         assert frames[0][0] == OP_HANDSHAKE
+        assert frames[0][1] == {"v": 1, "client_id": "test_client_123"}
         assert frames[1][1]["cmd"] == "SET_ACTIVITY"
         assert frames[1][1]["args"]["pid"] == 4321
+        assert frames[1][1]["args"]["activity"]["state"] == "Exploring Old Lumiere"
+        assert frames[1][1]["args"]["activity"]["details"] == "In Combat with Duollistes"
+        assert frames[1][1]["args"]["activity"]["timestamps"]["start"] == 1700000000
         assert frames[2][1]["args"]["activity"] is None
         assert server.connection_count >= 2
         client_ids = [f[1].get("client_id") for f in frames if f[0] == OP_HANDSHAKE]
@@ -327,42 +290,10 @@ def test_is_stopping_prevents_connect_update_and_orchestrator_reconnect() -> Non
     assert len(orch_pipe.written_data) == 0
 
 
-@pytest.mark.unit
-def test_discord_evt_error_unit_closes_and_preserves_cache(
+@pytest.mark.integration
+def test_discord_evt_error_closes_real_handle_preserves_state_and_retries(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    pipe = DiscordPipeSimulator()
-    pipe.queue_response({"cmd": "DISPATCH", "evt": "READY", "data": {}})
-    pipe.queue_response(
-        {"cmd": "SET_ACTIVITY", "evt": "ERROR", "data": {"code": 4000, "message": "Invalid"}}
-    )
-    pipe.queue_response({"cmd": "DISPATCH", "evt": "READY", "data": {}})
-    pipe.queue_response(
-        {"cmd": "SET_ACTIVITY", "evt": "ERROR", "data": {"code": 4001, "message": "Denied"}}
-    )
-    client = DiscordIPCClient(client_id="evt_err", transport=pipe)
-    manager = DiscordRPCManager(client=client)
-    assert manager.connect() is True
-
-    with caplog.at_level(logging.ERROR):
-        assert (
-            manager.update_presence(
-                PresencePayload(details="Lumière", state="Exploring", start_timestamp=None),
-                pid=1234,
-            )
-            is False
-        )
-        assert manager.last_update_state is None
-        assert client.is_connected is False
-        assert client.connect() is True
-        assert client.clear_activity(pid=1234) is False
-        assert client.is_connected is False
-
-    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) >= 2
-
-
-@pytest.mark.integration
-def test_discord_evt_error_closes_real_handle_preserves_state_and_retries() -> None:
     call_count = 0
 
     def handler(opcode: int, payload: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
@@ -397,21 +328,24 @@ def test_discord_evt_error_closes_real_handle_preserves_state_and_retries() -> N
         manager = DiscordRPCManager(client=client)
         payload = PresencePayload(details="Forgotten Battlefield", state="Exploring")
         try:
-            assert manager.update_presence(payload, pid=4321) is False
-            assert manager.is_connected is False
-            assert manager.last_update_state is None
-            assert server.wait_for_disconnect(expected_count=1, timeout=2.0) is True
+            with caplog.at_level(logging.ERROR):
+                assert manager.update_presence(payload, pid=4321) is False
+                assert manager.is_connected is False
+                assert manager.last_update_state is None
+                assert server.wait_for_disconnect(expected_count=1, timeout=2.0) is True
 
-            assert manager.update_presence(payload, pid=4321) is True
-            assert manager.is_connected is True
-            saved_fp = manager.last_update_state
-            assert saved_fp is not None
-            assert server.connection_count == 2
+                assert manager.update_presence(payload, pid=4321) is True
+                assert manager.is_connected is True
+                saved_fp = manager.last_update_state
+                assert saved_fp is not None
+                assert server.connection_count == 2
 
-            assert manager.update_presence(None, pid=4321) is False
-            assert manager.is_connected is False
-            assert manager.last_update_state == saved_fp
-            assert server.wait_for_disconnect(expected_count=2, timeout=2.0) is True
+                assert manager.update_presence(None, pid=4321) is False
+                assert manager.is_connected is False
+                assert manager.last_update_state == saved_fp
+                assert server.wait_for_disconnect(expected_count=2, timeout=2.0) is True
+
+            assert len([r for r in caplog.records if r.levelno == logging.ERROR]) >= 2
         finally:
             manager.disconnect()
             client.close()
