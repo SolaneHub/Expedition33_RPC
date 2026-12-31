@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.9.5] - 2026-12-31
+
+### Changed
+- Pinned GitHub Actions to full commit SHAs across CI and release workflows and added Python CodeQL analysis.
+- Simplified release artifacts to publish `Expedition33_RPC.exe` with native GitHub SHA-256 digests, build provenance attestations, and optional VirusTotal links (`env.VT_API_KEY`).
+- Removed Prettier/VS Code formatter configs and enforced canonical 2-space UTF-8 formatting for `game_data.json` via tests.
+- Consolidated Discord/core unit and integration tests, strengthened fuzz coverage, and added Lua bridge end-to-end and hot-path latency guards.
+
 ## [v2.9.4] - 2026-12-29
 
 ### Changed
