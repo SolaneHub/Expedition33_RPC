@@ -111,27 +111,29 @@ Detailed architectural blueprints and system contracts are documented in [docs/A
 
 <h2 id="security">🔒 Security & Verification</h2>
 
-Release binaries are built in clean, isolated environments via GitHub Actions. Every release publishes verifiable cryptographic checksums:
+Release binaries are built in clean, isolated virtual machines via GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)) with native GitHub SHA-256 digests, GitHub Build Provenance Attestations, and VirusTotal scan links in every release note:
 
-| Artifact | SHA-256 (Prefix) | Verification Status | VirusTotal Analysis |
-| :--- | :--- | :---: | :---: |
-| **`Expedition33_RPC.exe`** | [`fbaaa01b...d9b5`](https://www.virustotal.com/gui/file/fbaaa01ba5bf61d2034ce1b15fed58497674df3f5705b17432a37d10ddc8d9b5) | 🛡️ **Clean** | [Inspect Live Report](https://www.virustotal.com/gui/file/fbaaa01ba5bf61d2034ce1b15fed58497674df3f5705b17432a37d10ddc8d9b5) |
-| **`bridge.zip`** | [`02b3d9fb...00fc`](https://www.virustotal.com/gui/file/02b3d9fb7890639b43428389e51dffa2f5cc7e1100d9226419b7b8966ed800fc) | 🛡️ **Clean** | [Inspect Live Report](https://www.virustotal.com/gui/file/02b3d9fb7890639b43428389e51dffa2f5cc7e1100d9226419b7b8966ed800fc) |
+| Artifact | Platform | Verification |
+| :--- | :--- | :--- |
+| **`Expedition33_RPC.exe`** | Windows (x64) | GitHub SHA-256 + Build Attestation + VirusTotal |
 
-<details>
-<summary>📋 <b>Click to view full SHA-256 Checksums</b></summary>
+Compare a downloaded artifact locally against the SHA-256 digest shown on the GitHub Release asset:
 
-```text
-fbaaa01ba5bf61d2034ce1b15fed58497674df3f5705b17432a37d10ddc8d9b5  Expedition33_RPC.exe
-02b3d9fb7890639b43428389e51dffa2f5cc7e1100d9226419b7b8966ed800fc  bridge.zip
-```
-
-</details>
-
-Verify the downloaded binary in PowerShell:
 ```powershell
+# Windows (PowerShell)
 Get-FileHash .\Expedition33_RPC.exe -Algorithm SHA256
 ```
+
+Verify GitHub Build Provenance Attestation with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify Expedition33_RPC.exe -R SolaneHub/Expedition33_RPC
+```
+
+Prefer not to run prebuilt binaries? You can always inspect and run directly from source with `uv run python -m expedition33_rpc`.
+
+> [!NOTE]
+> Unsigned PyInstaller binaries can occasionally trigger generic cloud ML heuristics on Windows Defender (e.g. `!ml`). The project is 100% open-source, strictly local, and collects zero telemetry—see [SECURITY.md](SECURITY.md).
 
 ---
 
