@@ -133,12 +133,12 @@ gh attestation verify Expedition33_RPC.exe -R SolaneHub/Expedition33_RPC
 Prefer not to run prebuilt binaries? You can always inspect and run directly from source with `uv run python -m expedition33_rpc`.
 
 > [!NOTE]
-> Unsigned PyInstaller binaries can occasionally trigger generic cloud ML heuristics on Windows Defender (e.g. `!ml`). The project is 100% open-source, strictly local, and collects zero telemetry—see [SECURITY.md](SECURITY.md).
+> Unsigned PyInstaller binaries can occasionally trigger generic cloud ML heuristics on Windows Defender (e.g. `!ml`). The project is 100% open-source, strictly local, and collects zero telemetry—see [SECURITY.md](SECURITY.md) and our [Privacy Policy](docs/legal/PRIVACY.md).
 
 ---
 
-<h2 id="license">📜 License</h2>
+<h2 id="license">📜 License & Legal</h2>
 
-Licensed under the **[MIT License (with Attribution)](LICENSE)**. See the [LICENSE](LICENSE) file for complete details.
+Licensed under the **[MIT License (with Attribution)](LICENSE)**. See [LICENSE](LICENSE), [Privacy Policy](docs/legal/PRIVACY.md), and [Terms of Service](docs/legal/TERMS.md) for complete details.
 
 *Clair Obscur: Expedition 33* is a trademark of Sandfall Interactive / Kepler Interactive. This project is an unofficial community companion tool.
