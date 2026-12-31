@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.9.6] - 2026-12-31
+
+### Changed
+- Enabled stricter Ruff and Pyright checks (including `reportImportCycles`) and resolved findings across `src/`, `tools/`, `.github/scripts/`, and `tests/`.
+- Consolidated architecture diagram, frozen dependency, and version parity checks into `tests/ci/test_repo_invariants.py` and relocated `test_run_matrix.py` under `tests/ci/`.
+- Extracted Lua contract/driver harness scripts under `tests/harness/lua/` and subprocess test helpers into `tests/harness/subprocess_helpers.py`.
+- Linked Privacy Policy and Terms of Service in `README.md` and synced the dependency-policy test reference in `docs/ARCHITECTURE.md`.
+
 ## [v2.9.5] - 2026-12-31
 
 ### Changed
