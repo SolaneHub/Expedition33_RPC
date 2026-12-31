@@ -7,9 +7,8 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
-from tests.harness.clock_harness import DualClockHarness
 from tests.harness.fake_process import FakeProcess
 
 from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
@@ -18,6 +17,9 @@ from expedition33_rpc.detection.detector import (
     GameState,
 )
 from expedition33_rpc.detection.timer_tracker import ZoneTimerTracker
+
+if TYPE_CHECKING:
+    from tests.harness.clock_harness import DualClockHarness
 
 
 @dataclass(frozen=True, slots=True)

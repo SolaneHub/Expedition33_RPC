@@ -107,17 +107,15 @@ def generate_multilingual_presence_inputs(seed: int) -> list[dict[str, Any]]:
         "القلعة المنسية في نهاية العالم " * 5,
         "A" * 200,
     ]
-    inputs: list[dict[str, Any]] = []
-    for lang in ALL_SUPPORTED_LANGUAGES:
-        inputs.append(
-            {
-                "language": lang,
-                "zone": rng.choice(extreme_strings),
-                "enemy": rng.choice(extreme_strings),
-                "checkpoint": rng.choice(extreme_strings),
-            }
-        )
-    return inputs
+    return [
+        {
+            "language": lang,
+            "zone": rng.choice(extreme_strings),
+            "enemy": rng.choice(extreme_strings),
+            "checkpoint": rng.choice(extreme_strings),
+        }
+        for lang in ALL_SUPPORTED_LANGUAGES
+    ]
 
 
 __all__ = [

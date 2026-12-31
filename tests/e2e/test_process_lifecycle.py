@@ -17,6 +17,8 @@ from expedition33_rpc.core.platform import SingleInstanceLock
 
 pytestmark = pytest.mark.slow_integration
 
+_SUBPROCESS_HELPER = Path(__file__).resolve().parents[1] / "harness" / "subprocess_helpers.py"
+
 
 def test_single_instance_windows_mutex_subprocess() -> None:
     """Verifies that a secondary instance exits immediately with 0 on Win32 mutex collision."""
@@ -46,17 +48,8 @@ def test_single_instance_windows_mutex_subprocess() -> None:
         env["PYTHONPATH"] = str(repo_root / "src")
         env["EXPEDITION33_MUTEX_NAME"] = test_mutex
 
-        holder_script = (
-            "import time, sys\n"
-            "from expedition33_rpc.core.platform import SingleInstanceLock\n"
-            "lock = SingleInstanceLock()\n"
-            "assert lock.acquire() is True\n"
-            "print('ACQUIRED', flush=True)\n"
-            "time.sleep(10.0)\n"
-        )
-
         proc1 = subprocess.Popen(
-            [sys.executable, "-c", holder_script],
+            [sys.executable, str(_SUBPROCESS_HELPER), "hold-lock", "--token", "ACQUIRED"],
             env=env,
             stdout=subprocess.PIPE,
             text=True,
@@ -114,20 +107,18 @@ def test_posix_file_lock_subprocess_concurrency(tmp_path: Path) -> None:
         env = os.environ.copy()
         env["PYTHONPATH"] = str(repo_root / "src")
 
-        holder_script = (
-            "import time, sys\n"
-            "from pathlib import Path\n"
-            "from expedition33_rpc.core.platform import SingleInstanceLock\n"
-            f"lock_path = Path(r'{lock_file}')\n"
-            "lock = SingleInstanceLock(lock_path=lock_path)\n"
-            "locked = lock.acquire()\n"
-            "assert locked is True\n"
-            "print('LOCKED', flush=True)\n"
-            "time.sleep(5.0)\n"
-        )
-
         proc1 = subprocess.Popen(
-            [sys.executable, "-c", holder_script],
+            [
+                sys.executable,
+                str(_SUBPROCESS_HELPER),
+                "hold-lock",
+                "--lock-path",
+                str(lock_file),
+                "--token",
+                "LOCKED",
+                "--sleep",
+                "5.0",
+            ],
             env=env,
             stdout=subprocess.PIPE,
             text=True,
@@ -138,16 +129,14 @@ def test_posix_file_lock_subprocess_concurrency(tmp_path: Path) -> None:
             line = proc1.stdout.readline().strip()
             assert line == "LOCKED"
 
-            check_script = (
-                "import sys\n"
-                "from pathlib import Path\n"
-                "from expedition33_rpc.core.platform import SingleInstanceLock\n"
-                f"lock_path = Path(r'{lock_file}')\n"
-                "locked = SingleInstanceLock(lock_path=lock_path).acquire()\n"
-                "sys.exit(0 if not locked else 1)\n"
-            )
             proc2 = subprocess.run(
-                [sys.executable, "-c", check_script],
+                [
+                    sys.executable,
+                    str(_SUBPROCESS_HELPER),
+                    "expect-lock-busy",
+                    "--lock-path",
+                    str(lock_file),
+                ],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -190,17 +179,8 @@ def test_single_instance_posix_app_subprocess(tmp_path: Path) -> None:
         env["EXPEDITION33_LOCK_FILE"] = str(lock_file)
         env["PYSTRAY_BACKEND"] = "dummy"
 
-        holder_script = (
-            "import time, sys\n"
-            "from expedition33_rpc.core.platform import SingleInstanceLock\n"
-            "lock = SingleInstanceLock()\n"
-            "assert lock.acquire() is True\n"
-            "print('ACQUIRED', flush=True)\n"
-            "time.sleep(10.0)\n"
-        )
-
         proc1 = subprocess.Popen(
-            [sys.executable, "-c", holder_script],
+            [sys.executable, str(_SUBPROCESS_HELPER), "hold-lock", "--token", "ACQUIRED"],
             env=env,
             stdout=subprocess.PIPE,
             text=True,

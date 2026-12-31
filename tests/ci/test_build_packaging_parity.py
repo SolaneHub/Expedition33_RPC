@@ -107,10 +107,11 @@ def test_build_exe_entrypoint_and_specpath() -> None:
     content = BUILD_SCRIPT.read_text(encoding="utf-8")
     tree = ast.parse(content, filename=str(BUILD_SCRIPT))
 
-    cmd_constants: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            cmd_constants.append(node.value)
+    cmd_constants: list[str] = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
 
     assert "src/expedition33_rpc/__main__.py" in cmd_constants, (
         "build_exe.py must target src/expedition33_rpc/__main__.py as entrypoint"

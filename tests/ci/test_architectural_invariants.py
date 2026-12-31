@@ -189,13 +189,12 @@ def test_no_monotonic_on_wire_or_start_timestamps() -> None:
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
-                for kw in node.keywords:
-                    if kw.arg in _FORBIDDEN_TIMESTAMP_TARGETS and any(
-                        _is_time_monotonic(child) for child in ast.walk(kw.value)
-                    ):
-                        violations.append(
-                            f"{rel_path}:{node.lineno} passes monotonic to '{kw.arg}'"
-                        )
+                violations.extend(
+                    f"{rel_path}:{node.lineno} passes monotonic to '{kw.arg}'"
+                    for kw in node.keywords
+                    if kw.arg in _FORBIDDEN_TIMESTAMP_TARGETS
+                    and any(_is_time_monotonic(child) for child in ast.walk(kw.value))
+                )
             elif isinstance(node, ast.Assign):
                 matched = _target_names(node.targets) & _FORBIDDEN_TIMESTAMP_TARGETS
                 if matched and any(_is_time_monotonic(child) for child in ast.walk(node.value)):
@@ -252,9 +251,11 @@ def test_os_boundary_centralized_in_platform() -> None:
 
         for node in ast.walk(_parse_file(py_file)):
             if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.split(".")[0] in _LOW_LEVEL_OS_MODULES:
-                        violations.append(f"{rel}:{node.lineno} imports '{alias.name}'")
+                violations.extend(
+                    f"{rel}:{node.lineno} imports '{alias.name}'"
+                    for alias in node.names
+                    if alias.name.split(".")[0] in _LOW_LEVEL_OS_MODULES
+                )
             elif isinstance(node, ast.ImportFrom) and node.module:
                 if node.module.split(".")[0] in _LOW_LEVEL_OS_MODULES:
                     violations.append(f"{rel}:{node.lineno} imports from '{node.module}'")
@@ -267,16 +268,18 @@ def test_os_boundary_centralized_in_platform() -> None:
                 ):
                     violations.append(f"{rel}:{node.lineno} calls '{func.value.id}.{func.attr}'")
                 if isinstance(func, ast.Name) and func.id == "open":
-                    for arg in node.args[1:2]:
-                        if isinstance(arg, ast.Constant) and arg.value == "r+b":
-                            violations.append(f"{rel}:{node.lineno} calls open(..., 'r+b')")
-                    for kw in node.keywords:
-                        if (
-                            kw.arg == "mode"
-                            and isinstance(kw.value, ast.Constant)
-                            and kw.value.value == "r+b"
-                        ):
-                            violations.append(f"{rel}:{node.lineno} calls open(..., mode='r+b')")
+                    violations.extend(
+                        f"{rel}:{node.lineno} calls open(..., 'r+b')"
+                        for arg in node.args[1:2]
+                        if isinstance(arg, ast.Constant) and arg.value == "r+b"
+                    )
+                    violations.extend(
+                        f"{rel}:{node.lineno} calls open(..., mode='r+b')"
+                        for kw in node.keywords
+                        if kw.arg == "mode"
+                        and isinstance(kw.value, ast.Constant)
+                        and kw.value.value == "r+b"
+                    )
             if (isinstance(node, ast.Attribute) and node.attr == "AF_UNIX") or (
                 isinstance(node, ast.Name) and node.id == "AF_UNIX"
             ):
@@ -305,7 +308,7 @@ def test_bridge_state_provider_no_sleep_in_hot_loop() -> None:
         for node in ast.walk(cls_node):
             if isinstance(node, ast.Call) and _is_sleep_call(node):
                 pytest.fail(
-                    f"Anti-jitter violation: sleep() called inside BridgeStateProvider "
+                    "Anti-jitter violation: sleep() called inside BridgeStateProvider "
                     f"at line {node.lineno}"
                 )
 
@@ -378,9 +381,11 @@ def test_layer_boundary_normalization_purity() -> None:
             mod = node.module or ""
             if any(p in ("ui", "core") for p in mod.split(".")):
                 violations.append(f"ImportFrom from '{mod}' at line {node.lineno}")
-            for alias in node.names:
-                if alias.name == "GameState":
-                    violations.append(f"ImportFrom GameState from '{mod}' at line {node.lineno}")
+            violations.extend(
+                f"ImportFrom GameState from '{mod}' at line {node.lineno}"
+                for alias in node.names
+                if alias.name == "GameState"
+            )
 
     assert not violations, f"Layer boundary violations in {norm_file.name}:\n" + "\n".join(
         violations

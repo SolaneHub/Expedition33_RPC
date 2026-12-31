@@ -5,10 +5,11 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
-from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
+if TYPE_CHECKING:
+    from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 
 
 class TelemetryContentionSimulator:

@@ -127,7 +127,7 @@ class FakeTrayIcon:
 class HeadlessTrayHarness:
     """Headless driver for inspecting and activating pystray menus without an OS display loop."""
 
-    def __init__(self, menu: Menu, mock_icon: Any = None):
+    def __init__(self, menu: Menu, mock_icon: Any = None) -> None:
         self.menu = menu
         self.icon = mock_icon
 

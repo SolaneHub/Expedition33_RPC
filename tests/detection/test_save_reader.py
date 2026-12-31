@@ -1,13 +1,15 @@
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
 from tests.harness import SaveFileBuilder
 
-from expedition33_rpc.detection.detector import SaveReaderProtocol
 from expedition33_rpc.detection.save_reader import SaveFileReader
 from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
+
+if TYPE_CHECKING:
+    from expedition33_rpc.detection.detector import SaveReaderProtocol
 
 
 @pytest.mark.unit

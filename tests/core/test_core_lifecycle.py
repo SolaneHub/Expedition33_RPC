@@ -42,6 +42,8 @@ from expedition33_rpc.core.smoke import run_smoke_test
 from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.integrations.discord_rpc import DiscordIPCClient, DiscordRPCManager
 
+_SUBPROCESS_HELPER = Path(__file__).resolve().parents[1] / "harness" / "subprocess_helpers.py"
+
 # ---------------------------------------------------------------------------
 # Settings Persistence Tests
 # ---------------------------------------------------------------------------
@@ -273,13 +275,8 @@ def test_single_instance_lock_lifecycle_and_env_guard(tmp_path: Path) -> None:
         env["EXPEDITION33_LOCK_FILE"] = str(env_lock_file)
         lock_kwargs = {"lock_path": lock_file}
 
-    script = (
-        "from expedition33_rpc.core.platform import SingleInstanceLock\n"
-        "with SingleInstanceLock() as lock:\n"
-        "    assert lock.acquire() is True\n"
-    )
     proc = subprocess.run(
-        [sys.executable, "-c", script],
+        [sys.executable, str(_SUBPROCESS_HELPER), "acquire-once"],
         env=env,
         capture_output=True,
         text=True,
@@ -546,17 +543,14 @@ def test_smoke_test_default_and_explicit_settings_isolation(tmp_path: Path) -> N
     env["XDG_CONFIG_HOME"] = str(isolated_config)
     env["PYSTRAY_BACKEND"] = "dummy"
 
-    script = (
-        "from pathlib import Path\n"
-        "from expedition33_rpc.core.smoke import run_smoke_test\n"
-        "for target in (None, Path(r'" + str(custom_settings) + "')):\n"
-        "    try:\n"
-        "        run_smoke_test(settings_path=target)\n"
-        "    except SystemExit as exc:\n"
-        "        assert exc.code == 0, f'Unexpected exit code: {exc.code}'\n"
-    )
     proc = subprocess.run(
-        [sys.executable, "-c", script],
+        [
+            sys.executable,
+            str(_SUBPROCESS_HELPER),
+            "smoke-isolation",
+            "--custom-settings",
+            str(custom_settings),
+        ],
         env=env,
         capture_output=True,
         text=True,
