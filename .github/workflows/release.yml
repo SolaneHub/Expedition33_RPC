@@ -24,10 +24,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -56,22 +56,19 @@ jobs:
       - name: Run Smoke Test on Executable
         run: dist/Expedition33_RPC.exe --smoke-test
 
-      - name: Generate SHA-256 Checksums
-        run: uv run python .github/scripts/release_artifacts.py checksums
-
       - name: Generate Artifact Attestation
-        uses: actions/attest-build-provenance@v4
-        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: "dist/Expedition33_RPC.exe"
 
       - name: Scan with VirusTotal (Optimized)
         id: virustotal
+        if: env.VT_API_KEY != ''
         continue-on-error: true
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
-          uv run python .github/scripts/virustotal_scan.py dist/Expedition33_RPC.exe src/expedition33_rpc/assets/bridge.zip --timeout 0
+          uv run python .github/scripts/virustotal_scan.py dist/Expedition33_RPC.exe --timeout 0
 
       - name: Extract Changelog Section
         id: extract_changelog
@@ -83,13 +80,9 @@ jobs:
         run: uv run python .github/scripts/release_artifacts.py release-notes
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
-          files: |
-            dist/Expedition33_RPC.exe
-            dist/SHA256SUMS.txt
-            dist/virustotal_report.json
-            src/expedition33_rpc/assets/bridge.zip
+          files: dist/Expedition33_RPC.exe
           body_path: RELEASE_NOTES.md
           tag_name: ${{ steps.extract_changelog.outputs.version }}
           name: ${{ steps.extract_changelog.outputs.version }}

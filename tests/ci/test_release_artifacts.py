@@ -104,27 +104,27 @@ def test_extract_changelog_section_variants() -> None:
     assert mod.extract_changelog_section(changelog, "v9.9.9") == "- Fixed bug A"
 
 
-def test_build_release_notes_with_checksums_and_virustotal(tmp_path: Path) -> None:
-    """build_release_notes appends SHA-256 checksums and VirusTotal report links."""
+def test_build_release_notes_with_virustotal_only() -> None:
+    """build_release_notes appends VirusTotal links when present and omits section when empty."""
     mod = _load_release_artifacts()
     changelog = "## [2.8.1] - 2026-01-01\n- Release notes body\n"
-    checksums = tmp_path / "SHA256SUMS.txt"
-    checksums.write_text("abc123  Expedition33_RPC.exe\n", encoding="utf-8")
     vt = "dist/Expedition33_RPC.exe=https://vt.example/1|0/70, bridge.zip=https://vt.example/2"
 
     notes = mod.build_release_notes(
         changelog_content=changelog,
         tag="v2.8.1",
-        checksums_path=checksums,
         vt_analysis=vt,
     )
 
     assert "- Release notes body" in notes
     assert "## Verification & Security" in notes
-    assert "### SHA-256 Checksums\n```text\nabc123  Expedition33_RPC.exe\n```" in notes
+    assert "SHA-256 Checksums" not in notes
     assert "### VirusTotal Analysis Reports" in notes
     assert "- **Expedition33_RPC.exe**: [VirusTotal Report (0/70)](https://vt.example/1)" in notes
     assert "- **bridge.zip**: [VirusTotal Report](https://vt.example/2)" in notes
+
+    notes_without_vt = mod.build_release_notes(changelog_content=changelog, tag="v2.8.1")
+    assert notes_without_vt == "- Release notes body"
 
 
 def test_release_notes_fails_on_version_mismatch(

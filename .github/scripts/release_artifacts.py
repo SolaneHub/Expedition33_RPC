@@ -119,31 +119,29 @@ def extract_changelog_section(changelog_content: str, tag: str) -> str:
 def build_release_notes(
     changelog_content: str,
     tag: str,
-    checksums_path: Path | None = DEFAULT_CHECKSUMS_OUTPUT,
+    checksums_path: Path | None = None,
     vt_analysis: str = "",
 ) -> str:
-    """Build full release notes with Verification & Security checksums and VirusTotal links."""
+    """Build full release notes with optional VirusTotal analysis links."""
+    del checksums_path
     release_notes = extract_changelog_section(changelog_content, tag)
 
-    sec_lines = ["\n\n## Verification & Security\n\n"]
-    if checksums_path is not None and checksums_path.exists():
-        checksums = checksums_path.read_text(encoding="utf-8").strip()
-        sec_lines.append(f"### SHA-256 Checksums\n```text\n{checksums}\n```\n\n")
-
     vt_clean = vt_analysis.strip()
-    if vt_clean:
-        sec_lines.append("### VirusTotal Analysis Reports\n")
-        for raw_item in vt_clean.split(","):
-            item = raw_item.strip()
-            if "=" not in item:
-                continue
-            fname, url = item.split("=", 1)
-            clean_fname = os.path.basename(fname.strip())
-            ratio = ""
-            if "|" in url:
-                url, ratio = url.split("|", 1)
-            link_text = f"VirusTotal Report ({ratio})" if ratio else "VirusTotal Report"
-            sec_lines.append(f"- **{clean_fname}**: [{link_text}]({url.strip()})\n")
+    if not vt_clean:
+        return release_notes
+
+    sec_lines = ["\n\n## Verification & Security\n\n### VirusTotal Analysis Reports\n"]
+    for raw_item in vt_clean.split(","):
+        item = raw_item.strip()
+        if "=" not in item:
+            continue
+        fname, url = item.split("=", 1)
+        clean_fname = os.path.basename(fname.strip())
+        ratio = ""
+        if "|" in url:
+            url, ratio = url.split("|", 1)
+        link_text = f"VirusTotal Report ({ratio})" if ratio else "VirusTotal Report"
+        sec_lines.append(f"- **{clean_fname}**: [{link_text}]({url.strip()})\n")
 
     return release_notes + "".join(sec_lines)
 
