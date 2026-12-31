@@ -80,13 +80,14 @@ class SettingsService:
                 tmp_path = self.path.with_suffix(f".tmp_{os.getpid()}_{threading.get_ident()}")
                 tmp_path.write_text(data_str, encoding="utf-8")
                 tmp_path.replace(self.path)
-                return True
             except OSError:
                 if tmp_path is not None:
                     with contextlib.suppress(OSError):
                         if tmp_path.exists():
                             tmp_path.unlink()
                 return False
+            else:
+                return True
 
     def is_anti_spoiler_enabled(self) -> bool:
         """Checks if anti-spoiler mode is enabled."""

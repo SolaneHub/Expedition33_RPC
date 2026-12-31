@@ -121,7 +121,7 @@ class DiscordIPCClient:
         timeout: float = 2.0,
         monotonic_provider: Callable[[], float] | None = None,
         is_stopping: Callable[[], bool] | None = None,
-    ):
+    ) -> None:
         self.client_id = client_id
         self.custom_pipe_path = custom_pipe_path
         self._transport: IPCTransport | None = transport
@@ -264,7 +264,8 @@ class DiscordIPCClient:
             else:
                 pipe = opened
             if pipe is None:
-                raise ConnectionError("Failed to open Discord IPC pipe")
+                self._close_handles(pipe, sock)
+                return None
 
             self._send_on_pipe(pipe, OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
             op, resp = self._recv_from_pipe(pipe)
@@ -282,13 +283,14 @@ class DiscordIPCClient:
                 self._close_handles(pipe, sock)
                 return connect_result
             self._close_handles(pipe, sock)
-            return None
         except OSError, ValueError, ConnectionError:
             self._close_handles(pipe, sock)
             return None
         except Exception:
             self._close_handles(pipe, sock)
             raise
+        else:
+            return None
 
     def connect(self, attempts: int | None = None) -> bool:
         """Attempts connection and protocol handshake with Discord IPC without holding locks during I/O."""
@@ -378,10 +380,11 @@ class DiscordIPCClient:
                     logger.error("Discord IPC SET_ACTIVITY error: %s", resp.get("data", resp))
                     self.close()
                     return False
-                return True
             except Exception:
                 self.close()
                 return False
+            else:
+                return True
 
     def clear_activity(self, pid: int) -> bool:
         """Clears the currently displayed Rich Presence activity atomically."""
@@ -401,10 +404,11 @@ class DiscordIPCClient:
                     logger.error("Discord IPC clear_activity error: %s", resp.get("data", resp))
                     self.close()
                     return False
-                return True
             except Exception:
                 self.close()
                 return False
+            else:
+                return True
 
 
 class DiscordRPCManager:
@@ -533,13 +537,14 @@ class DiscordRPCManager:
                     with contextlib.suppress(Exception):
                         client.close()
                 self._record_connect_outcome(connected, now)
-                return connected
             except Exception:
                 if not is_injected:
                     with contextlib.suppress(Exception):
                         client.close()
                 self._record_connect_outcome(False, now)
                 return False
+            else:
+                return connected
 
     def disconnect(self) -> None:
         with self._io_lock:
@@ -628,8 +633,8 @@ class DiscordRPCManager:
                     return True
                 self._client.is_connected = False
                 return False
-        except Exception as e:
-            logger.error("RPC update error: %s", e)
+        except Exception:
+            logger.exception("RPC update error")
             if client.transport is None:
                 with contextlib.suppress(Exception):
                     client.close()

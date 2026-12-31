@@ -173,8 +173,8 @@ class AppUpdater:
         if self.on_state_change:
             try:
                 self.on_state_change()
-            except Exception as e:
-                logger.error("Callback error on state change: %s", e)
+            except Exception:
+                logger.exception("Callback error on state change")
 
     def _is_cancelled_locked(
         self,
@@ -412,8 +412,8 @@ class AppUpdater:
                 if on_complete:
                     try:
                         on_complete(info)
-                    except Exception as e:
-                        logger.error("on_complete callback error: %s", e)
+                    except Exception:
+                        logger.exception("on_complete callback error")
             finally:
                 current = threading.current_thread()
                 with self._lock:
@@ -460,8 +460,8 @@ class AppUpdater:
         )
         try:
             return bool(launcher(url))
-        except Exception as e:
-            logger.error("Error opening browser: %s", e)
+        except Exception:
+            logger.exception("Error opening browser")
             return False
 
     def get_status_text(self) -> str:

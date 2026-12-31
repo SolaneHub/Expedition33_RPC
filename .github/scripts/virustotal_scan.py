@@ -29,7 +29,7 @@ from typing import Any
 class RateLimiter:
     """Enforces maximum requests per minute (e.g. 4 req/min for VirusTotal public API)."""
 
-    def __init__(self, requests_per_minute: float = 4.0):
+    def __init__(self, requests_per_minute: float = 4.0) -> None:
         self.interval = 60.0 / requests_per_minute if requests_per_minute > 0 else 0.0
         self.last_request_time = 0.0
 

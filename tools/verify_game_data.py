@@ -177,11 +177,11 @@ def validate_endless_tower_trials(data: dict[str, Any], errors: list[str]) -> No
                     )
                 else:
                     var_group = cast("list[Any]", var_group_raw)
-                    for s in var_group:
-                        if not isinstance(s, str) or not s.strip():
-                            errors.append(
-                                f"Trial at index {idx} variants[{v_idx}] contains empty string: {s!r}"
-                            )
+                    errors.extend(
+                        f"Trial at index {idx} variants[{v_idx}] contains empty string: {s!r}"
+                        for s in var_group
+                        if not isinstance(s, str) or not s.strip()
+                    )
 
     if len(stage_trials) != EXPECTED_STAGE_TRIALS_COUNT:
         errors.append(
@@ -226,9 +226,11 @@ def validate_contextual_checkpoints(data: dict[str, Any], errors: list[str]) -> 
             errors.append(f"contextual_checkpoints[{idx}] must be a dict")
             continue
         entry = cast("dict[str, Any]", entry_raw)
-        for req_key in ("zone_keywords", "en", "it"):
-            if req_key not in entry:
-                errors.append(f"contextual_checkpoints[{idx}] missing required key '{req_key}'")
+        errors.extend(
+            f"contextual_checkpoints[{idx}] missing required key '{req_key}'"
+            for req_key in ("zone_keywords", "en", "it")
+            if req_key not in entry
+        )
         has_matcher = any(
             isinstance(val := entry.get(k), list) and len(cast("list[Any]", val)) > 0
             for k in ("suffixes", "contains", "checkpoint_keywords", "checkpoint_exact")

@@ -80,13 +80,13 @@ ignore = [
     # Legacy codebase style/complexity/docstring/pathlib baselines
     "D100", "D101", "D102", "D103", "D105", "D107", "D400", "D401", "D415",
     "BLE001", "S108",
-    "TRY003", "TRY300", "TRY301", "TRY400", "EM101", "EM102",
+    "TRY003", "EM101", "EM102",
     "FBT001", "FBT002", "FBT003",
-    "ANN401", "ANN204",
+    "ANN401",
     "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004",
     "PTH100", "PTH101", "PTH103", "PTH105", "PTH107", "PTH108", "PTH110", "PTH112",
     "PTH113", "PTH118", "PTH119", "PTH120", "PTH123", "PTH202", "PTH208",
-    "TC001", "TC002", "TC003", "PLC0415", "PERF401", "INP001", "EXE001", "PLR0402",
+    "TC003", "PLC0415", "INP001", "EXE001", "PLR0402",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -119,6 +119,7 @@ reportUnnecessaryTypeIgnoreComment = true
 reportUninitializedInstanceVariable = true
 reportCallInDefaultInitializer = true
 reportPropertyTypeMismatch = true
+reportImportCycles = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -176,6 +176,35 @@ def is_bridge_installed(win64_dir: Path | str | None = None) -> bool:
     return os.path.exists(dwmapi) and os.path.exists(lua_script)
 
 
+def _resolve_safe_zip_dest(target_root: Path, member_filename: str) -> Path:
+    dest = (target_root / member_filename).resolve()
+    if not dest.is_relative_to(target_root):
+        raise ValueError(f"Zip slip traversal attempt detected: {member_filename}")
+    return dest
+
+
+def _extract_bridge_zip(zip_file: str, target_root: Path) -> None:
+    with zipfile.ZipFile(zip_file, "r") as zf:
+        for member in zf.infolist():
+            dest = _resolve_safe_zip_dest(target_root, member.filename)
+            if member.is_dir():
+                continue
+            norm_member = member.filename.replace("\\", "/").lower()
+            if norm_member.endswith("ue4ss-settings.ini") and dest.exists():
+                continue
+            if norm_member.endswith("mods.txt"):
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with zf.open(member) as source, open(dest, "wb") as target:
+                    shutil.copyfileobj(source, target)
+            except PermissionError as pe:
+                raise PermissionError(
+                    f"Failed to write '{dest.name}': file is locked or access is denied. "
+                    "Please close the game if it is running."
+                ) from pe
+
+
 def install_bridge(win64_dir: Path | str | None = None) -> tuple[bool, str]:
     """Surgically extracts and configures the embedded UE4SS bridge without overwriting third-party mods."""
     target_dir = _resolve_target_dir(win64_dir)
@@ -188,35 +217,15 @@ def install_bridge(win64_dir: Path | str | None = None) -> tuple[bool, str]:
 
     try:
         target_root = Path(target_dir).resolve()
-        with zipfile.ZipFile(zip_file, "r") as zf:
-            for member in zf.infolist():
-                dest = (target_root / member.filename).resolve()
-                if not dest.is_relative_to(target_root):
-                    raise ValueError(f"Zip slip traversal attempt detected: {member.filename}")
-                if member.is_dir():
-                    continue
-                norm_member = member.filename.replace("\\", "/").lower()
-                if norm_member.endswith("ue4ss-settings.ini") and dest.exists():
-                    continue
-                if norm_member.endswith("mods.txt"):
-                    continue
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    with zf.open(member) as source, open(dest, "wb") as target:
-                        shutil.copyfileobj(source, target)
-                except PermissionError as pe:
-                    raise PermissionError(
-                        f"Failed to write '{dest.name}': file is locked or access is denied. "
-                        "Please close the game if it is running."
-                    ) from pe
+        _extract_bridge_zip(zip_file, target_root)
 
         # Non-destructively register our mod in mods.txt
         mods_txt = os.path.join(target_dir, "ue4ss", "Mods", "mods.txt")
         _update_mods_txt_for_install(mods_txt)
-
-        return True, "Combat bridge installed successfully!"
     except Exception as e:
         return False, f"Error during bridge installation: {e}"
+    else:
+        return True, "Combat bridge installed successfully!"
 
 
 def uninstall_bridge(win64_dir: Path | str | None = None) -> tuple[bool, str]:
@@ -269,9 +278,10 @@ def uninstall_bridge(win64_dir: Path | str | None = None) -> tuple[bool, str]:
             )
 
         _update_mods_txt_for_uninstall(mods_txt)
-        return True, "Bridge uninstalled successfully."
     except Exception as e:
         return False, f"Error during uninstallation: {e}"
+    else:
+        return True, "Bridge uninstalled successfully."
 
 
 __all__ = [

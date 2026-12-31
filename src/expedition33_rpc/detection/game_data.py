@@ -28,8 +28,8 @@ def _load_game_data() -> dict[str, Any]:
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
-    except Exception as exc:
-        logger.error("Failed to load game_data.json from %s: %s", path, exc)
+    except Exception:
+        logger.exception("Failed to load game_data.json from %s", path)
         return {}
 
 

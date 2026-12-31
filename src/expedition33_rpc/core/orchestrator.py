@@ -113,7 +113,7 @@ class AppOrchestrator:
         idle_polling_interval: float | None = None,
         monotonic_provider: Callable[[], float] | None = None,
         epoch_provider: Callable[[], float] | None = None,
-    ):
+    ) -> None:
         self.settings_service = (
             settings_service if settings_service is not None else SettingsService()
         )
@@ -235,8 +235,8 @@ class AppOrchestrator:
         for subscriber in subs:
             try:
                 subscriber(update_info)
-            except Exception as e:
-                logger.error("Update subscriber error: %s", e)
+            except Exception:
+                logger.exception("Update subscriber error")
 
     def install_bridge_to(self, folder: str | Path) -> tuple[bool, str]:
         """Atomically installs the bridge to the specified folder and updates internal state."""
@@ -260,8 +260,8 @@ class AppOrchestrator:
         for sub in subs:
             try:
                 sub(state, anti_spoiler)
-            except Exception as e:
-                logger.error("State subscriber error: %s", e)
+            except Exception:
+                logger.exception("State subscriber error")
 
     def check_and_auto_install_bridge(
         self,
@@ -300,8 +300,8 @@ class AppOrchestrator:
                         logger.info("Automatically deployed Combat Bridge to: %s", game_dir)
                         return True
                     logger.error("Combat Bridge auto-install failed: %s", msg)
-            except Exception as e:
-                logger.error("Bridge auto-install check failed: %s", e)
+            except Exception:
+                logger.exception("Bridge auto-install check failed")
             return False
 
     @staticmethod
@@ -335,8 +335,8 @@ class AppOrchestrator:
                         self.current_state,
                         self.settings_service.is_anti_spoiler_enabled(),
                     )
-            except Exception as e:
-                logger.error("Combat Bridge async auto-install failed: %s", e)
+            except Exception:
+                logger.exception("Combat Bridge async auto-install failed")
 
         with self._bridge_lock:
             is_installing = bool(
@@ -387,11 +387,11 @@ class AppOrchestrator:
                 if is_new_process:
                     self._refresh_bridge_installed_state(state.win64_dir)
                 self._notify_state_change(state, anti_spoiler)
-
-            return state
-        except Exception as e:
-            logger.error("Worker step error: %s", e)
+        except Exception:
+            logger.exception("Worker step error")
             return None
+        else:
+            return state
 
     @property
     def current_polling_interval(self) -> float:

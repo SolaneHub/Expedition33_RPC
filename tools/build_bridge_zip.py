@@ -37,10 +37,11 @@ def _sha256(data: bytes) -> str:
 
 
 def _validate_zip_entries(names: list[str]) -> list[str]:
-    errors: list[str] = []
-    for name in names:
-        if name.startswith("/") or "\\" in name or ".." in Path(name).parts:
-            errors.append(f"Unsafe zip entry path detected: {name!r}")
+    errors: list[str] = [
+        f"Unsafe zip entry path detected: {name!r}"
+        for name in names
+        if name.startswith("/") or "\\" in name or ".." in Path(name).parts
+    ]
 
     name_set = set(names)
     expected_set = set(EXPECTED_ENTRIES)

@@ -58,8 +58,8 @@ def winreg_set_value(
         with reg.OpenKey(hkey, subkey, 0, getattr(reg, "KEY_SET_VALUE", 0)) as key:
             reg.SetValueEx(key, value_name, 0, getattr(reg, "REG_SZ", 1), value)
             return True
-    except Exception as e:
-        logger.error("[Platform] winreg_set_value error: %s", e)
+    except Exception:
+        logger.exception("[Platform] winreg_set_value error")
         return False
 
 
@@ -78,8 +78,8 @@ def winreg_delete_value(hkey: Any, subkey: str, value_name: str, winreg_module: 
                 if getattr(exc, "winerror", None) != 2 and exc.errno != errno.ENOENT:
                     raise
             return True
-    except Exception as e:
-        logger.error("[Platform] winreg_delete_value error: %s", e)
+    except Exception:
+        logger.exception("[Platform] winreg_delete_value error")
         return False
 
 
@@ -179,12 +179,13 @@ class SingleInstanceLock:
             fcntl_mod.flock(f, fcntl_mod.LOCK_EX | fcntl_mod.LOCK_NB)
             self._flock_file = f
             self._is_locked = True
-            return True
         except BlockingIOError, OSError:
             if f is not None:
                 with contextlib.suppress(Exception):
                     f.close()
             return False
+        else:
+            return True
 
     def _release_posix(self) -> None:
         if self._flock_file is not None:

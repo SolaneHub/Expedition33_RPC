@@ -206,7 +206,7 @@ class GameDetector:
         monotonic_provider: Callable[[], float] | None = None,
         epoch_provider: Callable[[], float] | None = None,
         save_reader: SaveReaderProtocol | None = None,
-    ):
+    ) -> None:
         self.cached_pid: int | None = None
         self._cached_create_time: float | None = None
         self.game_exe_path: str | None = None

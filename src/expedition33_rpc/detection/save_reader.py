@@ -122,9 +122,10 @@ class SaveFileReader:
             latest = max(subdirs, key=_mtime)
             resolved_dir = str(latest)
             self._latest_dir_cache = (current_mtime, resolved_dir)
-            return resolved_dir
         except Exception:
             return None
+        else:
+            return resolved_dir
 
     def _find_latest_sav(self, save_dir: str) -> tuple[os.stat_result, Path] | None:
         save_dir_path = Path(save_dir)
@@ -196,9 +197,10 @@ class SaveFileReader:
             else:
                 res = self._extract_checkpoint_from_mmap(sav_path)
             self._checkpoint_cache[sav_path] = (st.st_mtime, st.st_size, res)
-            return res
         except Exception:
             return None, None
+        else:
+            return res
 
     def is_checkpoint_for_zone(
         self,

@@ -9,10 +9,12 @@ import functools
 import re
 import unicodedata
 from collections.abc import Mapping
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import expedition33_rpc.detection.game_data as game_data
-from expedition33_rpc.detection.game_data import TowerTrial
+
+if TYPE_CHECKING:
+    from expedition33_rpc.detection.game_data import TowerTrial
 
 type MenuSubstate = Literal[
     "starting",

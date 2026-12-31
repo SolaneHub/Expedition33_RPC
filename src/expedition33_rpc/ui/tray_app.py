@@ -8,7 +8,7 @@ import os
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 if (
     sys.platform not in ("win32", "darwin")
@@ -24,13 +24,15 @@ from pystray import Menu, MenuItem
 from expedition33_rpc.core.orchestrator import AppOrchestrator, OrchestratorStatus
 from expedition33_rpc.core.platform import prompt_folder_selection
 from expedition33_rpc.core.resources import get_resource_path
-from expedition33_rpc.detection.detector import GameState
-from expedition33_rpc.integrations.updater import UpdateInfo
 from expedition33_rpc.ui.presentation import (
     format_tray_combat_status,
     format_tray_title,
     format_tray_zone_status,
 )
+
+if TYPE_CHECKING:
+    from expedition33_rpc.detection.detector import GameState
+    from expedition33_rpc.integrations.updater import UpdateInfo
 
 logger = logging.getLogger(__name__)
 
@@ -159,8 +161,8 @@ class ExpeditionTrayApp:
         def _async_toggle() -> None:
             try:
                 self.orchestrator.toggle_bridge()
-            except Exception as e:
-                logger.error("[TrayApp] Bridge toggle failed: %s", e)
+            except Exception:
+                logger.exception("[TrayApp] Bridge toggle failed")
             finally:
                 self._safe_update_menu()
 

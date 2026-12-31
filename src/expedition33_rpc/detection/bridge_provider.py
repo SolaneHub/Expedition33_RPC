@@ -4,11 +4,13 @@ import json
 import os
 import time
 from collections.abc import Callable
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from expedition33_rpc.core.platform import read_file_shared_text as _read_file_shared_text
-from expedition33_rpc.detection.game_data import TowerTrial
 from expedition33_rpc.detection.steam_resolver import SteamCompatResolver
+
+if TYPE_CHECKING:
+    from expedition33_rpc.detection.game_data import TowerTrial
 
 type RawGameData = dict[str, Any]
 
@@ -32,7 +34,7 @@ class BridgeStateProvider:
         grace_period: float = 2.5,
         epoch_provider: Callable[[], float] | None = None,
         monotonic_provider: Callable[[], float] | None = None,
-    ):
+    ) -> None:
         if paths is not None:
             self.paths = list(paths)
         else:
