@@ -46,6 +46,24 @@ def game_data_json() -> dict[str, Any]:
         return cast("dict[str, Any]", json.load(f))
 
 
+def test_game_data_json_is_canonically_formatted() -> None:
+    """Verifies game_data.json stays canonically formatted (2-space indent, UTF-8, trailing newline)."""
+    json_path = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "expedition33_rpc"
+        / "assets"
+        / "game_data.json"
+    )
+    raw = json_path.read_text(encoding="utf-8")
+    expected = json.dumps(json.loads(raw), indent=2, ensure_ascii=False) + "\n"
+    assert raw == expected, (
+        "game_data.json is not canonically formatted; run: "
+        "uv run python -c \"import json, pathlib; p=pathlib.Path('src/expedition33_rpc/assets/game_data.json'); "
+        "p.write_text(json.dumps(json.loads(p.read_text(encoding='utf-8')), indent=2, ensure_ascii=False)+'\\n', encoding='utf-8')\""
+    )
+
+
 def test_game_data_schema_and_catalog_integrity(game_data_json: dict[str, Any]) -> None:
     """Declarative structural validator verifying complete schema integrity and bilingual symmetry."""
     # 1. Target processes and menu tokens

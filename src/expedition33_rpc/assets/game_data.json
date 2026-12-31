@@ -48,31 +48,83 @@
     [
       "Super Boss",
       "Simon the Divergent Star",
-      [["Simon the Divergent Star", "Simon"]]
+      [
+        [
+          "Simon the Divergent Star",
+          "Simon"
+        ]
+      ]
     ],
-    ["Super Boss", "Clea Unleashed", [["Clea Unleashed", "Clea"]]],
+    [
+      "Super Boss",
+      "Clea Unleashed",
+      [
+        [
+          "Clea Unleashed",
+          "Clea"
+        ]
+      ]
+    ],
     [
       "Super Boss",
       "Duollistes",
-      [["Duollistes", "Duallistes", "Duolliste x2", "Dualliste x2"]]
+      [
+        [
+          "Duollistes",
+          "Duallistes",
+          "Duolliste x2",
+          "Dualliste x2"
+        ]
+      ]
     ],
     [
       "Super Boss",
       "Alpha Lampmaster",
-      [["Alpha Lampmaster", "Chromatic Lampmaster", "Lampmaster Alpha"]]
-    ],
-    [[11, 3], "Painted Love", [["Painted Love"]]],
-    [
-      [11, 2],
-      null,
       [
-        ["Lampmaster"],
-        ["Creation"],
-        ["Alpha Clair Obscur", "Chromatic Clair Obscur", "Clair Obscur Alpha"]
+        [
+          "Alpha Lampmaster",
+          "Chromatic Lampmaster",
+          "Lampmaster Alpha"
+        ]
       ]
     ],
     [
-      [11, 1],
+      [
+        11,
+        3
+      ],
+      "Painted Love",
+      [
+        [
+          "Painted Love"
+        ]
+      ]
+    ],
+    [
+      [
+        11,
+        2
+      ],
+      null,
+      [
+        [
+          "Lampmaster"
+        ],
+        [
+          "Creation"
+        ],
+        [
+          "Alpha Clair Obscur",
+          "Chromatic Clair Obscur",
+          "Clair Obscur Alpha"
+        ]
+      ]
+    ],
+    [
+      [
+        11,
+        1
+      ],
       null,
       [
         [
@@ -82,12 +134,19 @@
           "Alpha Moissoneusse",
           "Chromatic Moissoneusse"
         ],
-        ["Dualliste"],
-        ["Mask Keeper"]
+        [
+          "Dualliste"
+        ],
+        [
+          "Mask Keeper"
+        ]
       ]
     ],
     [
-      [10, 3],
+      [
+        10,
+        3
+      ],
       null,
       [
         [
@@ -97,12 +156,21 @@
           "Alpha Chalier",
           "Chromatic Chalier"
         ],
-        ["Alpha Jar", "Chromatic Jar", "Jar Alpha"],
-        ["Obscur"]
+        [
+          "Alpha Jar",
+          "Chromatic Jar",
+          "Jar Alpha"
+        ],
+        [
+          "Obscur"
+        ]
       ]
     ],
     [
-      [10, 2],
+      [
+        10,
+        2
+      ],
       null,
       [
         [
@@ -123,81 +191,279 @@
       ]
     ],
     [
-      [10, 1],
+      [
+        10,
+        1
+      ],
       null,
       [
-        ["Alpha Portier", "Chromatic Portier", "Portier Alpha"],
-        ["Alpha Demineur", "Chromatic Demineur", "Demineur Alpha"],
-        ["Clair"]
+        [
+          "Alpha Portier",
+          "Chromatic Portier",
+          "Portier Alpha"
+        ],
+        [
+          "Alpha Demineur",
+          "Chromatic Demineur",
+          "Demineur Alpha"
+        ],
+        [
+          "Clair"
+        ]
       ]
     ],
     [
-      [9, 3],
+      [
+        9,
+        3
+      ],
       null,
       [
-        ["Flame Eveque"],
-        ["Frost Eveque"],
-        ["Alpha Danseuse", "Chromatic Danseuse", "Danseuse Alpha"]
+        [
+          "Flame Eveque"
+        ],
+        [
+          "Frost Eveque"
+        ],
+        [
+          "Alpha Danseuse",
+          "Chromatic Danseuse",
+          "Danseuse Alpha"
+        ]
       ]
     ],
     [
-      [9, 2],
+      [
+        9,
+        2
+      ],
       null,
       [
-        ["Thunder Eveque"],
-        ["Alpha Demineur", "Chromatic Demineur", "Demineur Alpha"],
-        ["Stalact"]
+        [
+          "Thunder Eveque"
+        ],
+        [
+          "Alpha Demineur",
+          "Chromatic Demineur",
+          "Demineur Alpha"
+        ],
+        [
+          "Stalact"
+        ]
       ]
     ],
     [
-      [9, 1],
+      [
+        9,
+        1
+      ],
       null,
       [
-        ["Eveque"],
-        ["Alpha Cultist", "Chromatic Cultist", "Cultist Alpha"],
-        ["Luster"]
+        [
+          "Eveque"
+        ],
+        [
+          "Alpha Cultist",
+          "Chromatic Cultist",
+          "Cultist Alpha"
+        ],
+        [
+          "Luster"
+        ]
       ]
     ],
     [
-      [8, 3],
+      [
+        8,
+        3
+      ],
       null,
       [
-        ["Alpha Sakapatate", "Chromatic Sakapatate", "Sakapatate Alpha"],
-        ["Boucheclier", "Bouchelier"],
-        ["Gault"]
-      ]
-    ],
-    [[8, 2], null, [["Glaise"], ["Moissonneuse"], ["Hexga"]]],
-    [[8, 1], null, [["Bruler"], ["Chapelier"], ["Benisseur"]]],
-    [
-      [7, 3],
-      null,
-      [["Gold Chevaliere"], ["Steel Chevaliere"], ["Ceramic Chevaliere"]]
-    ],
-    [[7, 2], null, [["Portier"], ["Petank"], ["Chapelier"]]],
-    [[7, 1], null, [["Luster"], ["Sakapatate"], ["Orphelin"]]],
-    [[6, 3], null, [["Demineur"], ["Benisseur"], ["Troubadour"]]],
-    [
-      [6, 2],
-      null,
-      [
-        ["Boucheclier", "Bouchelier"],
-        ["Gross Tete", "Grosstete"],
-        ["Echassier"]
-      ]
-    ],
-    [[6, 1], null, [["Greatsword Cultist"], ["Reaper Cultist"], ["Cultist"]]],
-    [
-      [5, 3],
-      null,
-      [
-        ["Alpha Bourgeon", "Chromatic Bourgeon", "Bourgeon Alpha"],
-        ["Volester"],
-        ["Flan"]
+        [
+          "Alpha Sakapatate",
+          "Chromatic Sakapatate",
+          "Sakapatate Alpha"
+        ],
+        [
+          "Boucheclier",
+          "Bouchelier"
+        ],
+        [
+          "Gault"
+        ]
       ]
     ],
     [
-      [5, 2],
+      [
+        8,
+        2
+      ],
+      null,
+      [
+        [
+          "Glaise"
+        ],
+        [
+          "Moissonneuse"
+        ],
+        [
+          "Hexga"
+        ]
+      ]
+    ],
+    [
+      [
+        8,
+        1
+      ],
+      null,
+      [
+        [
+          "Bruler"
+        ],
+        [
+          "Chapelier"
+        ],
+        [
+          "Benisseur"
+        ]
+      ]
+    ],
+    [
+      [
+        7,
+        3
+      ],
+      null,
+      [
+        [
+          "Gold Chevaliere"
+        ],
+        [
+          "Steel Chevaliere"
+        ],
+        [
+          "Ceramic Chevaliere"
+        ]
+      ]
+    ],
+    [
+      [
+        7,
+        2
+      ],
+      null,
+      [
+        [
+          "Portier"
+        ],
+        [
+          "Petank"
+        ],
+        [
+          "Chapelier"
+        ]
+      ]
+    ],
+    [
+      [
+        7,
+        1
+      ],
+      null,
+      [
+        [
+          "Luster"
+        ],
+        [
+          "Sakapatate"
+        ],
+        [
+          "Orphelin"
+        ]
+      ]
+    ],
+    [
+      [
+        6,
+        3
+      ],
+      null,
+      [
+        [
+          "Demineur"
+        ],
+        [
+          "Benisseur"
+        ],
+        [
+          "Troubadour"
+        ]
+      ]
+    ],
+    [
+      [
+        6,
+        2
+      ],
+      null,
+      [
+        [
+          "Boucheclier",
+          "Bouchelier"
+        ],
+        [
+          "Gross Tete",
+          "Grosstete"
+        ],
+        [
+          "Echassier"
+        ]
+      ]
+    ],
+    [
+      [
+        6,
+        1
+      ],
+      null,
+      [
+        [
+          "Greatsword Cultist"
+        ],
+        [
+          "Reaper Cultist"
+        ],
+        [
+          "Cultist"
+        ]
+      ]
+    ],
+    [
+      [
+        5,
+        3
+      ],
+      null,
+      [
+        [
+          "Alpha Bourgeon",
+          "Chromatic Bourgeon",
+          "Bourgeon Alpha"
+        ],
+        [
+          "Volester"
+        ],
+        [
+          "Flan"
+        ]
+      ]
+    ],
+    [
+      [
+        5,
+        2
+      ],
       null,
       [
         [
@@ -205,76 +471,269 @@
           "Chromatic Greatsword Cultist",
           "Greatsword Cultist Alpha"
         ],
-        ["Orphelin"],
-        ["Sapling"]
+        [
+          "Orphelin"
+        ],
+        [
+          "Sapling"
+        ]
       ]
     ],
     [
-      [5, 1],
+      [
+        5,
+        1
+      ],
       null,
       [
-        ["Alpha Veilleur", "Chromatic Veilleur", "Veilleur Alpha"],
-        ["Bruler"],
-        ["Orphelin"]
+        [
+          "Alpha Veilleur",
+          "Chromatic Veilleur",
+          "Veilleur Alpha"
+        ],
+        [
+          "Bruler"
+        ],
+        [
+          "Orphelin"
+        ]
       ]
     ],
     [
-      [4, 3],
+      [
+        4,
+        3
+      ],
       null,
       [
-        ["Alpha Echassier", "Chromatic Echassier", "Echassier Alpha"],
-        ["Moissonneuse"],
-        ["Catapult Sakapatate"]
-      ]
-    ],
-    [[4, 2], null, [["Bourgeon"], ["Jar"], ["Rocher"]]],
-    [
-      [4, 1],
-      null,
-      [
-        ["Alpha Orphelin", "Chromatic Orphelin", "Orphelin Alpha"],
-        ["Ceramic Chevaliere"],
-        ["Cruler"]
-      ]
-    ],
-    [
-      [3, 3],
-      null,
-      [
-        ["Alpha Abbest", "Chromatic Abbest", "Abbest Alpha"],
-        ["Goblu"],
-        ["Troubadour"]
+        [
+          "Alpha Echassier",
+          "Chromatic Echassier",
+          "Echassier Alpha"
+        ],
+        [
+          "Moissonneuse"
+        ],
+        [
+          "Catapult Sakapatate"
+        ]
       ]
     ],
     [
-      [3, 2],
+      [
+        4,
+        2
+      ],
       null,
       [
-        ["Alpha Benisseur", "Chromatic Benisseur", "Benisseur Alpha"],
-        ["Boucheclier", "Bouchelier"],
-        ["Clair"]
+        [
+          "Bourgeon"
+        ],
+        [
+          "Jar"
+        ],
+        [
+          "Rocher"
+        ]
       ]
     ],
-    [[3, 1], null, [["Gault"], ["Hexga"], ["Cruler"]]],
-    [[2, 3], null, [["Lampmaster"], ["Potier"], ["Echassier"]]],
-    [[2, 2], null, [["Reaper Cultist"], ["Ballet"], ["Chapelier"]]],
-    [[2, 1], null, [["Demineur"], ["Benisseur"], ["Volester"]]],
-    [[1, 3], null, [["Dualliste"], ["Luster"], ["Troubadour"]]],
     [
-      [1, 2],
+      [
+        4,
+        1
+      ],
       null,
       [
-        ["Potier"],
-        ["Steel Chevaliere", "Ceramic Chevaliere"],
-        ["Greatsword Cultist"]
+        [
+          "Alpha Orphelin",
+          "Chromatic Orphelin",
+          "Orphelin Alpha"
+        ],
+        [
+          "Ceramic Chevaliere"
+        ],
+        [
+          "Cruler"
+        ]
       ]
     ],
-    [[1, 1], null, [["Gault"], ["Luster"], ["Ramasseur"]]]
+    [
+      [
+        3,
+        3
+      ],
+      null,
+      [
+        [
+          "Alpha Abbest",
+          "Chromatic Abbest",
+          "Abbest Alpha"
+        ],
+        [
+          "Goblu"
+        ],
+        [
+          "Troubadour"
+        ]
+      ]
+    ],
+    [
+      [
+        3,
+        2
+      ],
+      null,
+      [
+        [
+          "Alpha Benisseur",
+          "Chromatic Benisseur",
+          "Benisseur Alpha"
+        ],
+        [
+          "Boucheclier",
+          "Bouchelier"
+        ],
+        [
+          "Clair"
+        ]
+      ]
+    ],
+    [
+      [
+        3,
+        1
+      ],
+      null,
+      [
+        [
+          "Gault"
+        ],
+        [
+          "Hexga"
+        ],
+        [
+          "Cruler"
+        ]
+      ]
+    ],
+    [
+      [
+        2,
+        3
+      ],
+      null,
+      [
+        [
+          "Lampmaster"
+        ],
+        [
+          "Potier"
+        ],
+        [
+          "Echassier"
+        ]
+      ]
+    ],
+    [
+      [
+        2,
+        2
+      ],
+      null,
+      [
+        [
+          "Reaper Cultist"
+        ],
+        [
+          "Ballet"
+        ],
+        [
+          "Chapelier"
+        ]
+      ]
+    ],
+    [
+      [
+        2,
+        1
+      ],
+      null,
+      [
+        [
+          "Demineur"
+        ],
+        [
+          "Benisseur"
+        ],
+        [
+          "Volester"
+        ]
+      ]
+    ],
+    [
+      [
+        1,
+        3
+      ],
+      null,
+      [
+        [
+          "Dualliste"
+        ],
+        [
+          "Luster"
+        ],
+        [
+          "Troubadour"
+        ]
+      ]
+    ],
+    [
+      [
+        1,
+        2
+      ],
+      null,
+      [
+        [
+          "Potier"
+        ],
+        [
+          "Steel Chevaliere",
+          "Ceramic Chevaliere"
+        ],
+        [
+          "Greatsword Cultist"
+        ]
+      ]
+    ],
+    [
+      [
+        1,
+        1
+      ],
+      null,
+      [
+        [
+          "Gault"
+        ],
+        [
+          "Luster"
+        ],
+        [
+          "Ramasseur"
+        ]
+      ]
+    ]
   ],
   "contextual_checkpoints": [
     {
-      "zone_keywords": ["abbest"],
-      "suffixes": ["arena"],
+      "zone_keywords": [
+        "abbest"
+      ],
+      "suffixes": [
+        "arena"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -301,8 +760,13 @@
       }
     },
     {
-      "zone_keywords": ["ancient", "santuario"],
-      "suffixes": ["redforest"],
+      "zone_keywords": [
+        "ancient",
+        "santuario"
+      ],
+      "suffixes": [
+        "redforest"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -329,8 +793,14 @@
       }
     },
     {
-      "zone_keywords": ["ancient", "santuario"],
-      "suffixes": ["giantbellalley", "sanctuarymaze"],
+      "zone_keywords": [
+        "ancient",
+        "santuario"
+      ],
+      "suffixes": [
+        "giantbellalley",
+        "sanctuarymaze"
+      ],
       "en": "Sanctuary Maze",
       "it": "Labirinto del santuario",
       "by_lang": {
@@ -357,8 +827,14 @@
       }
     },
     {
-      "zone_keywords": ["ancient", "santuario"],
-      "suffixes": ["arena", "tanksarena"],
+      "zone_keywords": [
+        "ancient",
+        "santuario"
+      ],
+      "suffixes": [
+        "arena",
+        "tanksarena"
+      ],
       "en": "Giant Bell Alley",
       "it": "Vicolo della campana gigante",
       "by_lang": {
@@ -385,8 +861,16 @@
       }
     },
     {
-      "zone_keywords": ["crimson", "orange", "cremisi"],
-      "suffixes": ["plazza", "plaza", "centerplazza"],
+      "zone_keywords": [
+        "crimson",
+        "orange",
+        "cremisi"
+      ],
+      "suffixes": [
+        "plazza",
+        "plaza",
+        "centerplazza"
+      ],
       "en": "Crimson Perch",
       "it": "Trespolo cremisi",
       "by_lang": {
@@ -413,8 +897,14 @@
       }
     },
     {
-      "zone_keywords": ["night", "notte", "twilight"],
-      "suffixes": ["arena"],
+      "zone_keywords": [
+        "night",
+        "notte",
+        "twilight"
+      ],
+      "suffixes": [
+        "arena"
+      ],
       "en": "Warrior's Route",
       "it": "Itinerario del guerriero",
       "by_lang": {
@@ -441,8 +931,14 @@
       }
     },
     {
-      "zone_keywords": ["night", "notte", "twilight"],
-      "suffixes": ["totem"],
+      "zone_keywords": [
+        "night",
+        "notte",
+        "twilight"
+      ],
+      "suffixes": [
+        "totem"
+      ],
       "en": "Night Totem",
       "it": "Totem della notte",
       "by_lang": {
@@ -469,8 +965,13 @@
       }
     },
     {
-      "zone_keywords": ["esoteric", "esoteriche"],
-      "suffixes": ["cliffbottom"],
+      "zone_keywords": [
+        "esoteric",
+        "esoteriche"
+      ],
+      "suffixes": [
+        "cliffbottom"
+      ],
       "en": "Lumiere's Wrecks",
       "it": "Rovine di Lumière",
       "by_lang": {
@@ -497,8 +998,14 @@
       }
     },
     {
-      "zone_keywords": ["esquie", "nest", "nido"],
-      "contains": ["francois"],
+      "zone_keywords": [
+        "esquie",
+        "nest",
+        "nido"
+      ],
+      "contains": [
+        "francois"
+      ],
       "en": "Francois' Cave",
       "it": "Grotta di François",
       "by_lang": {
@@ -525,8 +1032,16 @@
       }
     },
     {
-      "zone_keywords": ["esquie", "nest", "nido"],
-      "suffixes": ["gestralentry", "entrance", "entry"],
+      "zone_keywords": [
+        "esquie",
+        "nest",
+        "nido"
+      ],
+      "suffixes": [
+        "gestralentry",
+        "entrance",
+        "entry"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -553,7 +1068,10 @@
       }
     },
     {
-      "zone_keywords": ["leaves", "foglie"],
+      "zone_keywords": [
+        "leaves",
+        "foglie"
+      ],
       "suffixes": [
         "crimsonperch",
         "plazza",
@@ -587,8 +1105,14 @@
       }
     },
     {
-      "zone_keywords": ["battlefield", "campo di battaglia"],
-      "suffixes": ["mainruins", "fortruins"],
+      "zone_keywords": [
+        "battlefield",
+        "campo di battaglia"
+      ],
+      "suffixes": [
+        "mainruins",
+        "fortruins"
+      ],
       "en": "Fort Ruins",
       "it": "Rovine della fortezza",
       "by_lang": {
@@ -615,8 +1139,14 @@
       }
     },
     {
-      "zone_keywords": ["battlefield", "campo di battaglia"],
-      "suffixes": ["battlefield", "vanguardpoint"],
+      "zone_keywords": [
+        "battlefield",
+        "campo di battaglia"
+      ],
+      "suffixes": [
+        "battlefield",
+        "vanguardpoint"
+      ],
       "en": "Vanguard Point",
       "it": "Punto dell'avanguardia",
       "by_lang": {
@@ -643,8 +1173,13 @@
       }
     },
     {
-      "zone_keywords": ["battlefield", "campo di battaglia"],
-      "suffixes": ["sidebattlefield"],
+      "zone_keywords": [
+        "battlefield",
+        "campo di battaglia"
+      ],
+      "suffixes": [
+        "sidebattlefield"
+      ],
       "en": "Battlefield",
       "it": "Campo di battaglia",
       "by_lang": {
@@ -671,8 +1206,14 @@
       }
     },
     {
-      "zone_keywords": ["battlefield", "campo di battaglia"],
-      "suffixes": ["duallistarena", "ancientbridge"],
+      "zone_keywords": [
+        "battlefield",
+        "campo di battaglia"
+      ],
+      "suffixes": [
+        "duallistarena",
+        "ancientbridge"
+      ],
       "en": "Ancient Bridge",
       "it": "Ponte antico",
       "by_lang": {
@@ -699,8 +1240,14 @@
       }
     },
     {
-      "zone_keywords": ["frozen", "ghiaccia"],
-      "suffixes": ["cavestation", "iceboundterminal"],
+      "zone_keywords": [
+        "frozen",
+        "ghiaccia"
+      ],
+      "suffixes": [
+        "cavestation",
+        "iceboundterminal"
+      ],
       "en": "Icebound Terminal",
       "it": "Terminal congelato",
       "by_lang": {
@@ -727,8 +1274,14 @@
       }
     },
     {
-      "zone_keywords": ["frozen", "ghiaccia"],
-      "suffixes": ["caveforest", "icedheart"],
+      "zone_keywords": [
+        "frozen",
+        "ghiaccia"
+      ],
+      "suffixes": [
+        "caveforest",
+        "icedheart"
+      ],
       "en": "Iced Heart",
       "it": "Cuore congelato",
       "by_lang": {
@@ -755,8 +1308,14 @@
       }
     },
     {
-      "zone_keywords": ["frozen", "ghiaccia"],
-      "suffixes": ["trainstation", "iceboundtrainstation"],
+      "zone_keywords": [
+        "frozen",
+        "ghiaccia"
+      ],
+      "suffixes": [
+        "trainstation",
+        "iceboundtrainstation"
+      ],
       "en": "Icebound Train Station",
       "it": "Stazione ferroviaria congelata",
       "by_lang": {
@@ -783,8 +1342,14 @@
       }
     },
     {
-      "zone_keywords": ["frozen", "ghiaccia"],
-      "suffixes": ["frozenlakes", "glacialfalls"],
+      "zone_keywords": [
+        "frozen",
+        "ghiaccia"
+      ],
+      "suffixes": [
+        "frozenlakes",
+        "glacialfalls"
+      ],
       "en": "Glacial Falls",
       "it": "Cascate glaciali",
       "by_lang": {
@@ -811,9 +1376,19 @@
       }
     },
     {
-      "zone_keywords": ["gestral"],
-      "zone_required": ["village", "villaggio"],
-      "suffixes": ["villageentry", "entrance", "entry", "villangeentry"],
+      "zone_keywords": [
+        "gestral"
+      ],
+      "zone_required": [
+        "village",
+        "villaggio"
+      ],
+      "suffixes": [
+        "villageentry",
+        "entrance",
+        "entry",
+        "villangeentry"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -840,8 +1415,14 @@
       }
     },
     {
-      "zone_keywords": ["monolith", "monolite"],
-      "suffixes": ["springmeadows", "taintedmeadows"],
+      "zone_keywords": [
+        "monolith",
+        "monolite"
+      ],
+      "suffixes": [
+        "springmeadows",
+        "taintedmeadows"
+      ],
       "en": "Tainted Meadows",
       "it": "Radure contaminate",
       "by_lang": {
@@ -868,8 +1449,15 @@
       }
     },
     {
-      "zone_keywords": ["monolith", "monolite"],
-      "suffixes": ["goblu", "waters", "taintedwaters"],
+      "zone_keywords": [
+        "monolith",
+        "monolite"
+      ],
+      "suffixes": [
+        "goblu",
+        "waters",
+        "taintedwaters"
+      ],
       "en": "Tainted Waters",
       "it": "Acque contaminate",
       "by_lang": {
@@ -896,8 +1484,14 @@
       }
     },
     {
-      "zone_keywords": ["monolith", "monolite"],
-      "suffixes": ["ancientsanctuary", "taintedsanctuary"],
+      "zone_keywords": [
+        "monolith",
+        "monolite"
+      ],
+      "suffixes": [
+        "ancientsanctuary",
+        "taintedsanctuary"
+      ],
       "en": "Tainted Sanctuary",
       "it": "Santuario contaminato",
       "by_lang": {
@@ -924,8 +1518,14 @@
       }
     },
     {
-      "zone_keywords": ["monolith", "monolite"],
-      "suffixes": ["seacliff", "taintedcliffs"],
+      "zone_keywords": [
+        "monolith",
+        "monolite"
+      ],
+      "suffixes": [
+        "seacliff",
+        "taintedcliffs"
+      ],
       "en": "Tainted Cliffs",
       "it": "Scogliera contaminata",
       "by_lang": {
@@ -952,8 +1552,14 @@
       }
     },
     {
-      "zone_keywords": ["monolith", "monolite"],
-      "suffixes": ["forgottenbattlefield", "taintedbattlefield"],
+      "zone_keywords": [
+        "monolith",
+        "monolite"
+      ],
+      "suffixes": [
+        "forgottenbattlefield",
+        "taintedbattlefield"
+      ],
       "en": "Tainted Battlefield",
       "it": "Campo di battaglia contaminato",
       "by_lang": {
@@ -980,8 +1586,14 @@
       }
     },
     {
-      "zone_keywords": ["monolith", "monolite"],
-      "suffixes": ["monocomountain", "taintedhearts"],
+      "zone_keywords": [
+        "monolith",
+        "monolite"
+      ],
+      "suffixes": [
+        "monocomountain",
+        "taintedhearts"
+      ],
       "en": "Tainted Hearts",
       "it": "Cuorgelati contaminati",
       "by_lang": {
@@ -1008,8 +1620,14 @@
       }
     },
     {
-      "zone_keywords": ["monolith", "monolite"],
-      "suffixes": ["lumiere", "taintedlumiere"],
+      "zone_keywords": [
+        "monolith",
+        "monolite"
+      ],
+      "suffixes": [
+        "lumiere",
+        "taintedlumiere"
+      ],
       "en": "Tainted Lumiere",
       "it": "Lumière contaminata",
       "by_lang": {
@@ -1036,9 +1654,18 @@
       }
     },
     {
-      "zone_keywords": ["monoco"],
-      "zone_exclude": ["mountain", "montagna"],
-      "suffixes": ["insidestation", "station", "monocostation"],
+      "zone_keywords": [
+        "monoco"
+      ],
+      "zone_exclude": [
+        "mountain",
+        "montagna"
+      ],
+      "suffixes": [
+        "insidestation",
+        "station",
+        "monocostation"
+      ],
       "en": "Monoco's Station",
       "it": "Stazione di Monoco",
       "by_lang": {
@@ -1065,8 +1692,15 @@
       }
     },
     {
-      "zone_keywords": ["siren", "dress", "abito"],
-      "suffixes": ["inside", "glissando"],
+      "zone_keywords": [
+        "siren",
+        "dress",
+        "abito"
+      ],
+      "suffixes": [
+        "inside",
+        "glissando"
+      ],
       "en": "Glissando",
       "it": "Glissando",
       "by_lang": {
@@ -1093,9 +1727,19 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_required": ["old", "vecchia"],
-      "suffixes": ["brokenbuildings", "broken", "entrance", "entry"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_required": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "brokenbuildings",
+        "broken",
+        "entrance",
+        "entry"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -1122,9 +1766,17 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_required": ["old", "vecchia"],
-      "suffixes": ["manorarena", "manorgardens"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_required": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "manorarena",
+        "manorgardens"
+      ],
       "en": "Manor Gardens",
       "it": "Giardini della villa",
       "by_lang": {
@@ -1151,9 +1803,17 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_required": ["old", "vecchia"],
-      "suffixes": ["lunepath", "rightstreet"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_required": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "lunepath",
+        "rightstreet"
+      ],
       "en": "Right Street",
       "it": "Strada destra",
       "by_lang": {
@@ -1180,9 +1840,17 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_required": ["old", "vecchia"],
-      "suffixes": ["maellepath", "leftstreet"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_required": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "maellepath",
+        "leftstreet"
+      ],
       "en": "Left Street",
       "it": "Strada sinistra",
       "by_lang": {
@@ -1209,9 +1877,18 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_required": ["old", "vecchia"],
-      "suffixes": ["alphaarena", "alphaarea", "trainstationruins"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_required": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "alphaarena",
+        "alphaarea",
+        "trainstationruins"
+      ],
       "en": "Train Station Ruins",
       "it": "Rovine della stazione ferroviaria",
       "by_lang": {
@@ -1238,9 +1915,17 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_exclude": ["old", "vecchia"],
-      "suffixes": ["dock", "harbour"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_exclude": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "dock",
+        "harbour"
+      ],
       "en": "Harbour",
       "it": "Porto",
       "by_lang": {
@@ -1267,9 +1952,19 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_exclude": ["old", "vecchia"],
-      "suffixes": ["bigplazza", "centralplaza", "plazza", "plaza"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_exclude": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "bigplazza",
+        "centralplaza",
+        "plazza",
+        "plaza"
+      ],
       "en": "Central Plaza",
       "it": "Piazza centrale",
       "by_lang": {
@@ -1296,9 +1991,17 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_exclude": ["old", "vecchia"],
-      "suffixes": ["crumblingbuildings", "shatteredalley"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_exclude": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "crumblingbuildings",
+        "shatteredalley"
+      ],
       "en": "Shattered Alley",
       "it": "Vicolo in rovina",
       "by_lang": {
@@ -1325,9 +2028,17 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_exclude": ["old", "vecchia"],
-      "suffixes": ["opera", "operahouse"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_exclude": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "opera",
+        "operahouse"
+      ],
       "en": "Opera House",
       "it": "Teatro dell'Opera",
       "by_lang": {
@@ -1354,9 +2065,18 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_exclude": ["old", "vecchia"],
-      "suffixes": ["gardens", "manorgardens", "lumieresgardens"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_exclude": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "gardens",
+        "manorgardens",
+        "lumieresgardens"
+      ],
       "en": "Lumiere's Gardens",
       "it": "Giardini di Lumière",
       "by_lang": {
@@ -1383,9 +2103,18 @@
       }
     },
     {
-      "zone_keywords": ["lumiere"],
-      "zone_exclude": ["old", "vecchia"],
-      "suffixes": ["curator", "trainstationruins", "crookedtowerwalkway"],
+      "zone_keywords": [
+        "lumiere"
+      ],
+      "zone_exclude": [
+        "old",
+        "vecchia"
+      ],
+      "suffixes": [
+        "curator",
+        "trainstationruins",
+        "crookedtowerwalkway"
+      ],
       "en": "Crooked Tower Walkway",
       "it": "Sentiero della Torre ritorta",
       "by_lang": {
@@ -1412,9 +2141,23 @@
       }
     },
     {
-      "zone_keywords": ["workshop", "pittura", "atelier", "canvas", "tela"],
-      "zone_required": ["canvas", "tela"],
-      "suffixes": ["brokenlampmaster", "brokenconception", "entrance", "entry"],
+      "zone_keywords": [
+        "workshop",
+        "pittura",
+        "atelier",
+        "canvas",
+        "tela"
+      ],
+      "zone_required": [
+        "canvas",
+        "tela"
+      ],
+      "suffixes": [
+        "brokenlampmaster",
+        "brokenconception",
+        "entrance",
+        "entry"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -1441,8 +2184,17 @@
       }
     },
     {
-      "zone_keywords": ["workshop", "pittura", "atelier", "canvas", "tela"],
-      "suffixes": ["brokenlampmaster", "brokenconception"],
+      "zone_keywords": [
+        "workshop",
+        "pittura",
+        "atelier",
+        "canvas",
+        "tela"
+      ],
+      "suffixes": [
+        "brokenlampmaster",
+        "brokenconception"
+      ],
       "en": "Broken Conception",
       "it": "Concezione spezzata",
       "by_lang": {
@@ -1469,9 +2221,22 @@
       }
     },
     {
-      "zone_keywords": ["renoir", "draft", "bozze"],
-      "tag_contains": ["tree", "golden", "gold"],
-      "suffixes": ["goldentree", "tree", "entrance", "entry"],
+      "zone_keywords": [
+        "renoir",
+        "draft",
+        "bozze"
+      ],
+      "tag_contains": [
+        "tree",
+        "golden",
+        "gold"
+      ],
+      "suffixes": [
+        "goldentree",
+        "tree",
+        "entrance",
+        "entry"
+      ],
       "en": "Golden Tree",
       "it": "Albero dorato",
       "by_lang": {
@@ -1498,8 +2263,15 @@
       }
     },
     {
-      "zone_keywords": ["renoir", "draft", "bozze"],
-      "suffixes": ["goldentree", "tree"],
+      "zone_keywords": [
+        "renoir",
+        "draft",
+        "bozze"
+      ],
+      "suffixes": [
+        "goldentree",
+        "tree"
+      ],
       "en": "Golden Tree",
       "it": "Albero dorato",
       "by_lang": {
@@ -1526,8 +2298,15 @@
       }
     },
     {
-      "zone_keywords": ["renoir", "draft", "bozze"],
-      "suffixes": ["entrance", "entry"],
+      "zone_keywords": [
+        "renoir",
+        "draft",
+        "bozze"
+      ],
+      "suffixes": [
+        "entrance",
+        "entry"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -1554,7 +2333,10 @@
       }
     },
     {
-      "zone_keywords": ["spring", "prati"],
+      "zone_keywords": [
+        "spring",
+        "prati"
+      ],
       "suffixes": [
         "oldexpeditionercamp",
         "oldexpeditionnercamp",
@@ -1587,9 +2369,20 @@
       }
     },
     {
-      "zone_keywords": ["stone wave", "seacliff", "onda di pietra"],
-      "zone_required": ["cave", "grotta"],
-      "suffixes": ["vista", "entrance", "entry"],
+      "zone_keywords": [
+        "stone wave",
+        "seacliff",
+        "onda di pietra"
+      ],
+      "zone_required": [
+        "cave",
+        "grotta"
+      ],
+      "suffixes": [
+        "vista",
+        "entrance",
+        "entry"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -1616,9 +2409,20 @@
       }
     },
     {
-      "zone_keywords": ["stone wave", "seacliff", "onda di pietra"],
-      "zone_exclude": ["cave", "grotta"],
-      "suffixes": ["zeppelinentry", "entrance", "entry"],
+      "zone_keywords": [
+        "stone wave",
+        "seacliff",
+        "onda di pietra"
+      ],
+      "zone_exclude": [
+        "cave",
+        "grotta"
+      ],
+      "suffixes": [
+        "zeppelinentry",
+        "entrance",
+        "entry"
+      ],
       "en": "Entrance",
       "it": "Entrata",
       "by_lang": {
@@ -1645,9 +2449,19 @@
       }
     },
     {
-      "zone_keywords": ["stone wave", "seacliff", "onda di pietra"],
-      "zone_exclude": ["cave", "grotta"],
-      "suffixes": ["village", "oldfarm"],
+      "zone_keywords": [
+        "stone wave",
+        "seacliff",
+        "onda di pietra"
+      ],
+      "zone_exclude": [
+        "cave",
+        "grotta"
+      ],
+      "suffixes": [
+        "village",
+        "oldfarm"
+      ],
       "en": "Old Farm",
       "it": "Vecchia fattoria",
       "by_lang": {
@@ -1674,9 +2488,19 @@
       }
     },
     {
-      "zone_keywords": ["stone wave", "seacliff", "onda di pietra"],
-      "zone_exclude": ["cave", "grotta"],
-      "suffixes": ["caves", "tidecaverns"],
+      "zone_keywords": [
+        "stone wave",
+        "seacliff",
+        "onda di pietra"
+      ],
+      "zone_exclude": [
+        "cave",
+        "grotta"
+      ],
+      "suffixes": [
+        "caves",
+        "tidecaverns"
+      ],
       "en": "Tide Caverns",
       "it": "Grotte della marea",
       "by_lang": {
@@ -1703,8 +2527,15 @@
       }
     },
     {
-      "zone_keywords": ["sunless", "chroma", "senza sole"],
-      "suffixes": ["cave", "chromaportal"],
+      "zone_keywords": [
+        "sunless",
+        "chroma",
+        "senza sole"
+      ],
+      "suffixes": [
+        "cave",
+        "chromaportal"
+      ],
       "en": "Chroma Portal",
       "it": "Portale di chroma",
       "by_lang": {
@@ -1731,8 +2562,14 @@
       }
     },
     {
-      "zone_keywords": ["reacher", "scalatore"],
-      "suffixes": ["mountaintop", "peak"],
+      "zone_keywords": [
+        "reacher",
+        "scalatore"
+      ],
+      "suffixes": [
+        "mountaintop",
+        "peak"
+      ],
       "en": "Peak",
       "it": "Cima",
       "by_lang": {
@@ -1759,8 +2596,14 @@
       }
     },
     {
-      "zone_keywords": ["reacher", "scalatore"],
-      "suffixes": ["fogarea", "foggyarea"],
+      "zone_keywords": [
+        "reacher",
+        "scalatore"
+      ],
+      "suffixes": [
+        "fogarea",
+        "foggyarea"
+      ],
       "en": "Foggy Area",
       "it": "Area nebbiosa",
       "by_lang": {
@@ -1787,8 +2630,16 @@
       }
     },
     {
-      "zone_keywords": ["visages", "volti"],
-      "suffixes": ["visagesarena", "arena", "peak", "peaks"],
+      "zone_keywords": [
+        "visages",
+        "volti"
+      ],
+      "suffixes": [
+        "visagesarena",
+        "arena",
+        "peak",
+        "peaks"
+      ],
       "en": "Peak",
       "it": "Cima",
       "by_lang": {
@@ -1815,8 +2666,14 @@
       }
     },
     {
-      "zone_keywords": ["visages", "volti"],
-      "suffixes": ["sadness", "sadnessvale"],
+      "zone_keywords": [
+        "visages",
+        "volti"
+      ],
+      "suffixes": [
+        "sadness",
+        "sadnessvale"
+      ],
       "en": "Sadness Vale",
       "it": "Valle della tristezza",
       "by_lang": {
@@ -1843,8 +2700,14 @@
       }
     },
     {
-      "zone_keywords": ["visages", "volti"],
-      "suffixes": ["anger", "angervale"],
+      "zone_keywords": [
+        "visages",
+        "volti"
+      ],
+      "suffixes": [
+        "anger",
+        "angervale"
+      ],
       "en": "Anger Vale",
       "it": "Valle dell'ira",
       "by_lang": {
@@ -1871,8 +2734,14 @@
       }
     },
     {
-      "zone_keywords": ["visages", "volti"],
-      "suffixes": ["joy", "joyvale"],
+      "zone_keywords": [
+        "visages",
+        "volti"
+      ],
+      "suffixes": [
+        "joy",
+        "joyvale"
+      ],
       "en": "Joy Vale",
       "it": "Valle della gioia",
       "by_lang": {
@@ -1899,8 +2768,15 @@
       }
     },
     {
-      "zone_keywords": ["yellow", "harvest", "giallo"],
-      "suffixes": ["lake", "harvestershollow"],
+      "zone_keywords": [
+        "yellow",
+        "harvest",
+        "giallo"
+      ],
+      "suffixes": [
+        "lake",
+        "harvestershollow"
+      ],
       "en": "Harvester's Hollow",
       "it": "Fossa del Mietitore",
       "by_lang": {
@@ -1927,8 +2803,15 @@
       }
     },
     {
-      "zone_keywords": ["yellow", "harvest", "giallo"],
-      "suffixes": ["arena", "yellowspirewrecks"],
+      "zone_keywords": [
+        "yellow",
+        "harvest",
+        "giallo"
+      ],
+      "suffixes": [
+        "arena",
+        "yellowspirewrecks"
+      ],
       "en": "Yellow Spire Wrecks",
       "it": "Relitto dei pinnacoli cerei",
       "by_lang": {
