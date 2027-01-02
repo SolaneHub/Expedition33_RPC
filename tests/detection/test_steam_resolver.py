@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from tests.harness import FakeWinreg
 from tests.harness.fake_process import FakeProcess
 
 from expedition33_rpc.detection.steam_resolver import (
@@ -27,12 +28,13 @@ def test_steam_resolver_defaults() -> None:
 
 def test_steam_resolver_windows_registry(tmp_path: Path) -> None:
     mock_root = tmp_path / "ProgramFiles" / "Steam"
-    mock_winreg = MagicMock()
-    mock_winreg.HKEY_CURRENT_USER = 1
-    mock_winreg.HKEY_LOCAL_MACHINE = 2
-    mock_key = MagicMock()
-    mock_winreg.OpenKey.return_value.__enter__.return_value = mock_key
-    mock_winreg.QueryValueEx.return_value = (str(mock_root), 1)
+    mock_winreg = FakeWinreg(
+        initial={
+            (FakeWinreg.HKEY_CURRENT_USER, r"Software\Valve\Steam"): {
+                "SteamPath": (str(mock_root), FakeWinreg.REG_SZ)
+            }
+        }
+    )
 
     resolver = SteamCompatResolver(is_windows=True, winreg_module=mock_winreg)
     roots = resolver.get_steam_roots(existing_only=False)

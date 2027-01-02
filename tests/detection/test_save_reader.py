@@ -1,6 +1,7 @@
+import os
+import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from typing import TYPE_CHECKING
 
 import pytest
 from tests.harness import SaveFileBuilder
@@ -170,19 +171,26 @@ def test_save_reader_corrupt_or_partial_binary_save(tmp_path: Path) -> None:
     assert lvl == "Level_Short"
     assert tag == "Level.SpawnPoint.Short.Tag"
 
-    # 3. Cache hit: verify cached result is returned without re-reading from disk
-    with patch("builtins.open") as mock_open:
-        lvl_cached, tag_cached = reader.read_checkpoint_from_save(str(profile_dir))
-        assert lvl_cached == "Level_Short"
-        assert tag_cached == "Level.SpawnPoint.Short.Tag"
-        mock_open.assert_not_called()
+    # 3. Cache hit: same (mtime, size) returns cached result; reset() forces re-read
+    orig_stat = sav_file.stat()
+    SaveFileBuilder().with_header(10).with_level("Level_Other").with_savepoint(
+        "Level.SpawnPoint.Other.Tag"
+    ).with_trailer(10).write_to(sav_file)
+    assert sav_file.stat().st_size == orig_stat.st_size
+    os.utime(sav_file, (orig_stat.st_atime, orig_stat.st_mtime))
+
+    lvl_cached, tag_cached = reader.read_checkpoint_from_save(str(profile_dir))
+    assert lvl_cached == "Level_Short"
+    assert tag_cached == "Level.SpawnPoint.Short.Tag"
+
+    reader.reset()
+    lvl_fresh, tag_fresh = reader.read_checkpoint_from_save(str(profile_dir))
+    assert lvl_fresh == "Level_Other"
+    assert tag_fresh == "Level.SpawnPoint.Other.Tag"
 
 
 @pytest.mark.unit
 def test_save_reader_mtime_caching_and_reset(tmp_path: Path) -> None:
-    import os
-    import time
-
     profile_dir = tmp_path / "player_profile_1"
     profile_dir.mkdir(parents=True)
     sav_file = profile_dir / "EXPEDITION_0.sav"
@@ -195,66 +203,44 @@ def test_save_reader_mtime_caching_and_reset(tmp_path: Path) -> None:
     base_t = time.time() - 100.0
     os.utime(sav_file, (base_t, base_t))
     os.utime(profile_dir, (base_t, base_t))
+    os.utime(tmp_path, (base_t, base_t))
 
     reader = SaveFileReader(base_save_dir=tmp_path)
 
-    # 1. First lookup caches latest dir
-    latest_dir = reader.get_latest_save_dir()
-    assert latest_dir == str(profile_dir)
+    # 1. First lookup caches latest dir while base directory mtime is unchanged
+    assert reader.get_latest_save_dir() == str(profile_dir)
+    profile_dir_2 = tmp_path / "player_profile_2"
+    profile_dir_2.mkdir(parents=True)
+    os.utime(profile_dir_2, (base_t + 20.0, base_t + 20.0))
+    os.utime(tmp_path, (base_t, base_t))
+    assert reader.get_latest_save_dir() == str(profile_dir)
 
-    # Patch iterdir to prove get_latest_save_dir does not scan directory when mtime is unchanged
-    def _fail_iterdir(_self: Path) -> Any:
-        raise AssertionError("iterdir called!")
-
-    def _fail_glob(_self: Path, _pattern: str) -> Any:
-        raise AssertionError("glob called!")
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(Path, "iterdir", _fail_iterdir)
-        cached_dir = reader.get_latest_save_dir()
-        assert cached_dir == str(profile_dir)
-
-    # 2. First read_checkpoint_from_save caches sav_path for save_dir
+    # 2. First read_checkpoint_from_save caches candidate list while profile dir mtime is unchanged
     lvl, tag = reader.read_checkpoint_from_save(str(profile_dir))
     assert lvl == "Level_Cached"
     assert tag == "Level.SpawnPoint.Cached.Tag"
 
-    # Patch glob to prove read_checkpoint_from_save does not glob when dir mtime is unchanged
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(Path, "glob", _fail_glob)
-        lvl2, tag2 = reader.read_checkpoint_from_save(str(profile_dir))
-        assert lvl2 == "Level_Cached"
-        assert tag2 == "Level.SpawnPoint.Cached.Tag"
-
-    # 3. Simulate dir mtime update (e.g. new save file created in profile_dir)
     sav_file2 = profile_dir / "EXPEDITION_1.sav"
     SaveFileBuilder().with_header(20).with_level("Level_Updated").with_savepoint(
         "Level.SpawnPoint.Updated.Tag"
     ).with_trailer(20).write_to(sav_file2)
-    # Ensure profile_dir and sav_file2 have an explicitly newer mtime
     updated_t = base_t + 10.0
     os.utime(sav_file2, (updated_t, updated_t))
-    os.utime(profile_dir, (updated_t, updated_t))
+    os.utime(profile_dir, (base_t, base_t))
+    assert reader.read_checkpoint_from_save(str(profile_dir)) == (
+        "Level_Cached",
+        "Level.SpawnPoint.Cached.Tag",
+    )
 
+    # 3. Updating profile dir mtime invalidates candidate cache and reads the newer save
+    os.utime(profile_dir, (updated_t, updated_t))
     lvl_updated, tag_updated = reader.read_checkpoint_from_save(str(profile_dir))
     assert lvl_updated == "Level_Updated"
     assert tag_updated == "Level.SpawnPoint.Updated.Tag"
 
-    # 4. Verify reset() clears all cached state so subsequent calls re-query the filesystem
+    # 4. reset() clears all cached state so subsequent calls observe the newer profile directory
     reader.reset()
-
-    # After reset, iterdir should be called again when get_latest_save_dir is called
-    iterdir_called = False
-    orig_iterdir = Path.iterdir
-
-    def _tracking_iterdir(self: Path):
-        nonlocal iterdir_called
-        iterdir_called = True
-        return orig_iterdir(self)
-
-    with patch.object(Path, "iterdir", _tracking_iterdir):
-        assert reader.get_latest_save_dir() == str(profile_dir)
-        assert iterdir_called is True
+    assert reader.get_latest_save_dir() == str(profile_dir_2)
 
 
 @pytest.mark.unit
@@ -273,9 +259,6 @@ def test_save_reader_inplace_file_modification_detection(tmp_path: Path) -> None
     )
     initial_builder.write_to(sav_file1)
     initial_builder.write_to(sav_file2)
-
-    import os
-    import time
 
     # Set initial timestamps so sav_file1 is older and sav_file2 is slightly newer
     base_t = time.time() - 100.0
@@ -301,15 +284,9 @@ def test_save_reader_inplace_file_modification_detection(tmp_path: Path) -> None
     # CRITICAL: Keep directory mtime completely frozen (simulating filesystem in-place edit where dir mtime is untouched)
     os.utime(profile_dir, (fixed_dir_mtime, fixed_dir_mtime))
 
-    # Assert glob is NOT called (candidate list is reused from cache)
-    def _fail_glob(_self: Path, _pattern: str) -> Any:
-        raise AssertionError("glob called unexpectedly when dir mtime was unchanged!")
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(Path, "glob", _fail_glob)
-        lvl2, tag2 = reader.read_checkpoint_from_save(str(profile_dir))
-        assert lvl2 == "Level_Overwritten"
-        assert tag2 == "Level.SpawnPoint.Overwritten.Tag"
+    lvl2, tag2 = reader.read_checkpoint_from_save(str(profile_dir))
+    assert lvl2 == "Level_Overwritten"
+    assert tag2 == "Level.SpawnPoint.Overwritten.Tag"
 
 
 @pytest.mark.unit

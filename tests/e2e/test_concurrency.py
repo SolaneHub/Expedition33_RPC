@@ -7,14 +7,18 @@ import json
 import threading
 from pathlib import Path
 from typing import override
-from unittest.mock import MagicMock
 
 import pytest
-from tests.harness import DiscordPipeSimulator
+from tests.harness import (
+    DiscordPipeSimulator,
+    FakeBridgeProvider,
+    FakeProcess,
+    FakeTrayIcon,
+)
 
 from expedition33_rpc.core.orchestrator import AppOrchestrator
 from expedition33_rpc.core.settings import SettingsService
-from expedition33_rpc.detection.detector import GameDetector, GameState
+from expedition33_rpc.detection.detector import GameDetector
 from expedition33_rpc.integrations.discord_rpc import (
     OP_FRAME,
     DiscordIPCClient,
@@ -130,18 +134,28 @@ def test_concurrent_telemetry_ticks_and_ui_toggles(tmp_path: Path) -> None:
     assert real_rpc.connect() is True
     pipe.outgoing_bytes.clear()
 
-    mock_detector = MagicMock(spec=GameDetector)
-    mock_icon = MagicMock()
+    fake_proc = FakeProcess(
+        pid=4242,
+        name="Sandfall-Win64-Shipping.exe",
+        is_running=True,
+        exe_path=str(tmp_path / "Sandfall-Win64-Shipping.exe"),
+    )
+    bridge_provider = FakeBridgeProvider()
+    detector = GameDetector(
+        bridge_provider=bridge_provider,
+        process_scanner=lambda: [fake_proc],
+    )
+    fake_icon = FakeTrayIcon()
 
     orchestrator = AppOrchestrator(
-        detector=mock_detector,
+        detector=detector,
         rpc_manager=real_rpc,
         auto_install_bridge=False,
         sync_startup=False,
         settings_service=settings_service,
     )
     app = ExpeditionTrayApp(orchestrator=orchestrator)
-    app.icon = mock_icon
+    app.icon = fake_icon
 
     stop_event = threading.Event()
     errors: list[Exception] = []
@@ -151,10 +165,11 @@ def test_concurrent_telemetry_ticks_and_ui_toggles(tmp_path: Path) -> None:
         tick_count = 0
         while not stop_event.is_set() and tick_count < 15:
             try:
-                mock_detector.get_game_state.return_value = GameState.create(
-                    is_running=True,
-                    zone_name=f"Zone_{tick_count % 3}",
-                    in_combat=(tick_count % 2 == 0),
+                bridge_provider.set_payload(
+                    {
+                        "zone": f"Zone_{tick_count % 3}",
+                        "in_combat": (tick_count % 2 == 0),
+                    }
                 )
                 app.orchestrator.step_update()
                 tick_count += 1
@@ -406,7 +421,7 @@ def test_orchestrator_chaos_harness_tray_updater_bridge_rpc_no_orphaned_threads(
             orchestrator=chaos.orchestrator,
             folder_picker=lambda: str(picked_folder),
         )
-        tray_with_picker.icon = MagicMock()
+        tray_with_picker.icon = FakeTrayIcon()
         chaos.orchestrator.auto_install_bridge = True
 
         chaos.run_chaos_cycles(cycles=25, seed=77)

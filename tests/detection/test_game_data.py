@@ -285,7 +285,9 @@ def test_native_game_data_structures_at_module_load() -> None:
     assert isinstance(target_procs, tuple)
     assert "sandfall-win64-shipping.exe" in target_procs
     assert "sandfall-wingdk-shipping.exe" in target_procs
-    assert isinstance(get_main_menu_tokens(), frozenset)
+    tokens = get_main_menu_tokens()
+    assert isinstance(tokens, frozenset)
+    assert "level_mainmenu" in tokens
     assert isinstance(get_zone_name_overrides("en-US"), Mapping)
     assert isinstance(get_checkpoint_names("en-US"), Mapping)
     assert isinstance(get_contextual_checkpoints(), tuple)
@@ -475,42 +477,6 @@ def test_multi_language_zone_and_checkpoint_formatting() -> None:
     assert format_checkpoint_tag("Level.SpawnPoint.Generic.Entry", lang="it") == "Entrata"
     assert format_checkpoint_tag("Level.SpawnPoint.Generic.Entry", lang="fr") == "Entrée"
     assert format_checkpoint_tag("Level.SpawnPoint.Generic.Entry", lang="de") == "Eingang"
-
-
-def test_target_process_names_and_main_menu_tokens_ssot(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verifies that get_target_process_names and get_main_menu_tokens source directly from catalog with fallbacks."""
-    from expedition33_rpc.detection import game_data
-
-    # 1. Normal state: values match JSON catalog
-    procs = game_data.get_target_process_names()
-    assert isinstance(procs, tuple)
-    assert "sandfall-win64-shipping.exe" in procs
-
-    tokens = game_data.get_main_menu_tokens()
-    assert isinstance(tokens, frozenset)
-    assert "level_mainmenu" in tokens
-
-    # 2. Dynamic customization from catalog dict
-    custom_data = {
-        "target_process_names": ["CustomGame.exe", "  ANOTHER_GAME.EXE  "],
-        "main_menu_tokens": ["token_one", "TOKEN_TWO"],
-    }
-    monkeypatch.setattr(game_data, "_load_game_data", lambda: custom_data)
-    game_data.clear_game_data_cache()
-    assert game_data.get_target_process_names() == ("customgame.exe", "another_game.exe")
-    assert game_data.get_main_menu_tokens() == frozenset({"token_one", "token_two"})
-
-    # 3. Fallback when keys are missing or empty
-    empty_data: dict[str, list[str]] = {}
-    monkeypatch.setattr(game_data, "_load_game_data", lambda: empty_data)
-    game_data.clear_game_data_cache()
-    fallback_procs = game_data.get_target_process_names()
-    fallback_tokens = game_data.get_main_menu_tokens()
-    assert fallback_procs == game_data.DEFAULT_TARGET_PROCESS_NAMES
-    assert fallback_tokens == frozenset(game_data.DEFAULT_MAIN_MENU_TOKENS)
-
-    monkeypatch.undo()
-    game_data.clear_game_data_cache()
 
 
 def test_lazy_loading_does_not_read_disk_until_attribute_access() -> None:

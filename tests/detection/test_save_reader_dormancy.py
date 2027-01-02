@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock
+from typing import override
 
 import pytest
-from tests.harness import FakeProcess, fs_audit
+from tests.harness import FakeBridgeProvider, FakeProcess
 from tests.harness.fs_audit import FilesystemActivityAudit
 from tests.harness.save_builder import SaveFileBuilder
 
-from expedition33_rpc.detection.bridge_provider import BridgeProviderProtocol, BridgeStateProvider
+from expedition33_rpc.detection.bridge_provider import BridgeStateProvider
 from expedition33_rpc.detection.detector import (
     GameDetector,
     GameState,
@@ -19,6 +18,19 @@ from expedition33_rpc.detection.detector import (
 from expedition33_rpc.detection.save_reader import SaveFileReader
 
 pytestmark = pytest.mark.soak
+
+
+class _TrackingSaveFileReader(SaveFileReader):
+    """SaveFileReader subclass recording resolve_checkpoint_for_zone invocations."""
+
+    def __init__(self, base_save_dir: Path) -> None:
+        super().__init__(base_save_dir=base_save_dir)
+        self.resolve_calls: list[str] = []
+
+    @override
+    def resolve_checkpoint_for_zone(self, raw_zone: str, zone_display: str = "") -> str:
+        self.resolve_calls.append(raw_zone)
+        return super().resolve_checkpoint_for_zone(raw_zone, zone_display)
 
 
 def _create_test_save_structure(base_dir: Path) -> tuple[Path, str]:
@@ -40,29 +52,21 @@ def _create_test_save_structure(base_dir: Path) -> tuple[Path, str]:
 def test_dormancy_active_bridge_zero_disk_io(tmp_path: Path) -> None:
     """Verify zero disk I/O and zero resolve calls when Bridge telemetry is active."""
     _create_test_save_structure(tmp_path)
-    real_save_reader = SaveFileReader(base_save_dir=tmp_path)
-
-    original_resolve = real_save_reader.resolve_checkpoint_for_zone
-    resolve_calls: list[str] = []
-
-    def tracked_resolve(raw_zone: str, zone_display: str = "") -> str:
-        resolve_calls.append(raw_zone)
-        return original_resolve(raw_zone, zone_display)
-
-    vars(fs_audit)["_apply_patch"](real_save_reader, "resolve_checkpoint_for_zone", tracked_resolve)
+    real_save_reader = _TrackingSaveFileReader(base_save_dir=tmp_path)
 
     fake_proc = FakeProcess(pid=4321, name="Sandfall-Win64-Shipping.exe")
-    mock_bridge = MagicMock(spec=BridgeProviderProtocol)
-    mock_bridge.read_game_data.return_value = {
-        "raw_zone": "Level_Side_VersosDraft",
-        "in_combat": False,
-        "enemy_name": "",
-        "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
-        "timestamp": 1000.0,
-    }
+    fake_bridge = FakeBridgeProvider(
+        payload={
+            "raw_zone": "Level_Side_VersosDraft",
+            "in_combat": False,
+            "enemy_name": "",
+            "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
+            "timestamp": 1000.0,
+        }
+    )
 
     detector = GameDetector(
-        bridge_provider=mock_bridge,
+        bridge_provider=fake_bridge,
         process_scanner=lambda: [fake_proc],
         save_reader=real_save_reader,
     )
@@ -75,7 +79,7 @@ def test_dormancy_active_bridge_zero_disk_io(tmp_path: Path) -> None:
             assert state.is_running is True
             assert state.raw_checkpoint == "Level.SpawnPoint.VersosDraft.CandyLand"
 
-        assert len(resolve_calls) == 0
+        assert len(real_save_reader.resolve_calls) == 0
         assert len(audit.save_reader_fs_calls) == 0
 
 
@@ -86,10 +90,10 @@ def test_fallback_when_bridge_stale_or_absent(tmp_path: Path) -> None:
     real_save_reader = SaveFileReader(base_save_dir=save_dir)
 
     fake_proc = FakeProcess(pid=4321, name="Sandfall-Win64-Shipping.exe")
-    mock_bridge = MagicMock(spec=BridgeProviderProtocol)
+    fake_bridge = FakeBridgeProvider()
 
     detector = GameDetector(
-        bridge_provider=mock_bridge,
+        bridge_provider=fake_bridge,
         process_scanner=lambda: [fake_proc],
         save_reader=real_save_reader,
     )
@@ -98,7 +102,7 @@ def test_fallback_when_bridge_stale_or_absent(tmp_path: Path) -> None:
     with FilesystemActivityAudit() as audit:
         # Scenario A: Stale/None telemetry with known zone
         detector.last_raw_zone = "Level_Side_VersosDraft"
-        mock_bridge.read_game_data.return_value = None
+        fake_bridge.clear()
         audit.clear()
         state = detector.get_game_state(now_monotonic=2000.0, now_epoch=2000.0)
         assert state.is_running is True
@@ -107,7 +111,7 @@ def test_fallback_when_bridge_stale_or_absent(tmp_path: Path) -> None:
 
         # Scenario B: Stale/None telemetry with empty zone
         detector.last_raw_zone = ""
-        mock_bridge.read_game_data.return_value = None
+        fake_bridge.clear()
         audit.clear()
         state_empty = detector.get_game_state(now_monotonic=2001.0, now_epoch=2001.0)
         assert state_empty.raw_checkpoint == ""
@@ -146,21 +150,10 @@ def test_rapid_toggling_stress_10000_cycles(tmp_path: Path) -> None:
 
     running_proc = FakeProcess(pid=7777, name="Sandfall-Win64-Shipping.exe")
     procs_container = [running_proc]
-    current_data: dict[str, Any] | None = None
-
-    class DynamicBridge:
-        def read_bridge_status(self) -> dict[str, Any] | None:
-            return None
-
-        def read_game_data(self, min_valid_timestamp: float | None = None) -> dict[str, Any] | None:
-            del min_valid_timestamp
-            return current_data
-
-        def reset(self) -> None:
-            pass
+    fake_bridge = FakeBridgeProvider()
 
     detector = GameDetector(
-        bridge_provider=DynamicBridge(),
+        bridge_provider=fake_bridge,
         process_scanner=lambda: list(procs_container),
         save_reader=real_save_reader,
     )
@@ -174,49 +167,57 @@ def test_rapid_toggling_stress_10000_cycles(tmp_path: Path) -> None:
             mode = state_val % 7
 
             if mode in (0, 1):
-                current_data = {
-                    "raw_zone": "Level_Side_VersosDraft",
-                    "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
-                    "in_combat": False,
-                    "timestamp": 1000.0 + tick,
-                }
+                fake_bridge.set_payload(
+                    {
+                        "raw_zone": "Level_Side_VersosDraft",
+                        "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
+                        "in_combat": False,
+                        "timestamp": 1000.0 + tick,
+                    }
+                )
                 is_active = True
             elif mode == 2:
-                current_data = {
-                    "raw_zone": "EndlessTower_Main",
-                    "checkpoint": "",
-                    "in_combat": True,
-                    "enemy_name": "Duollistes",
-                    "tower_trial": (1, 1),
-                    "timestamp": 1000.0 + tick,
-                }
+                fake_bridge.set_payload(
+                    {
+                        "raw_zone": "EndlessTower_Main",
+                        "checkpoint": "",
+                        "in_combat": True,
+                        "enemy_name": "Duollistes",
+                        "tower_trial": (1, 1),
+                        "timestamp": 1000.0 + tick,
+                    }
+                )
                 is_active = True
             elif mode == 3:
-                current_data = {
-                    "raw_zone": "Level_MainMenu",
-                    "checkpoint": "",
-                    "in_combat": False,
-                    "timestamp": 1000.0 + tick,
-                }
+                fake_bridge.set_payload(
+                    {
+                        "raw_zone": "Level_MainMenu",
+                        "checkpoint": "",
+                        "in_combat": False,
+                        "timestamp": 1000.0 + tick,
+                    }
+                )
                 is_active = True
             elif mode == 4:
-                current_data = None
+                fake_bridge.clear()
                 is_active = False
             elif mode == 5:
                 procs_container.clear()
-                current_data = None
+                fake_bridge.clear()
                 is_active = False
             else:
                 running_proc = FakeProcess(
                     pid=8000 + (tick % 1000), name="Sandfall-Win64-Shipping.exe"
                 )
                 procs_container = [running_proc]
-                current_data = {
-                    "raw_zone": "Level_Side_VersosDraft",
-                    "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
-                    "in_combat": False,
-                    "timestamp": 1000.0 + tick,
-                }
+                fake_bridge.set_payload(
+                    {
+                        "raw_zone": "Level_Side_VersosDraft",
+                        "checkpoint": "Level.SpawnPoint.VersosDraft.CandyLand",
+                        "in_combat": False,
+                        "timestamp": 1000.0 + tick,
+                    }
+                )
                 is_active = True
 
             audit.clear()

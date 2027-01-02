@@ -641,3 +641,61 @@ def test_discord_frame_codec_encode_rejects_oversized_payload() -> None:
     )
     with pytest.raises(ValueError, match="exceeds maximum allowed"):
         DiscordFrameCodec.decode(oversized_header)
+
+
+@pytest.mark.ci
+def test_no_private_symbol_patching_in_tests() -> None:
+    """Forbids patching private symbols inside tests/**/test_*.py (excluding tests/harness/)."""
+    tests_root = REPO_ROOT / "tests"
+    harness_root = (tests_root / "harness").resolve()
+    violations: list[str] = []
+
+    for test_file in sorted(tests_root.rglob("test_*.py")):
+        if test_file.resolve().is_relative_to(harness_root):
+            continue
+        rel = test_file.relative_to(REPO_ROOT)
+        for node in ast.walk(_parse_file(test_file)):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Attribute) and (
+                isinstance(func.value, ast.Name)
+                and (
+                    (func.value.id == "monkeypatch" and func.attr == "setattr")
+                    or (func.value.id == "patch" and func.attr == "object")
+                )
+            ):
+                target_arg = node.args[0] if node.args else None
+                attr_arg = node.args[1] if len(node.args) >= 2 else None
+                if (
+                    isinstance(attr_arg, ast.Constant)
+                    and isinstance(attr_arg.value, str)
+                    and attr_arg.value.startswith("_")
+                    and not (
+                        isinstance(target_arg, ast.Name)
+                        and target_arg.id == "sys"
+                        and attr_arg.value == "_MEIPASS"
+                    )
+                ):
+                    violations.append(
+                        f"{rel}:{node.lineno} patches private attribute '{attr_arg.value}' "
+                        f"via {func.value.id}.{func.attr}"
+                    )
+            elif (isinstance(func, ast.Name) and func.id == "patch") or (
+                isinstance(func, ast.Attribute) and func.attr == "patch"
+            ):
+                if not node.args:
+                    continue
+                first_arg = node.args[0]
+                if (
+                    isinstance(first_arg, ast.Constant)
+                    and isinstance(first_arg.value, str)
+                    and first_arg.value.startswith("expedition33_rpc.")
+                ):
+                    parts = first_arg.value.split(".")
+                    if any(part.startswith("_") for part in parts[1:]):
+                        violations.append(
+                            f"{rel}:{node.lineno} patches private symbol '{first_arg.value}'"
+                        )
+
+    assert not violations, "Private symbol patching detected in tests:\n" + "\n".join(violations)

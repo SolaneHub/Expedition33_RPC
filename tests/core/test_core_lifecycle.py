@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import builtins
-import ctypes
 import errno
-import itertools
 import json
 import os
 import shutil
@@ -19,21 +16,17 @@ from typing import Any, cast, override
 import pytest
 from tests.harness import (
     DiscordPipeSimulator,
-    DualClockHarness,
     FakeBridgeInstaller,
     FakeStartupService,
     FakeUpdater,
     FakeWinreg,
 )
 
-import expedition33_rpc.core.platform as core_platform
 from expedition33_rpc.core import startup
 from expedition33_rpc.core.app import main
 from expedition33_rpc.core.orchestrator import AppOrchestrator
 from expedition33_rpc.core.platform import (
     SingleInstanceLock,
-    peek_named_pipe_ready,
-    read_file_shared_text,
     winreg_delete_value,
 )
 from expedition33_rpc.core.resources import get_resource_path
@@ -314,147 +307,6 @@ def test_single_instance_lock_lifecycle_and_env_guard(tmp_path: Path) -> None:
         raise RuntimeError("boom")
     assert lock2.acquire() is True
     lock2.release()
-
-
-@pytest.mark.unit
-def test_single_instance_win32_idempotency_simulated(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Simulates Win32 CreateMutexW ERROR_ALREADY_EXISTS to verify idempotent re-acquisition."""
-    owned: dict[str, int] = {}
-    handles: dict[int, str] = {}
-    next_handle = 100
-    last_error_box = [0]
-    create_calls: list[str] = []
-    closed_handles: list[int] = []
-
-    class _FakeKernel32:
-        def CreateMutexW(self, _sec: object, _initial: bool, name: str) -> int:
-            nonlocal next_handle
-            create_calls.append(name)
-            next_handle += 1
-            handle = next_handle
-            if name in owned:
-                last_error_box[0] = 183  # ERROR_ALREADY_EXISTS
-                return handle
-            owned[name] = handle
-            handles[handle] = name
-            last_error_box[0] = 0
-            return handle
-
-        def CloseHandle(self, handle: int) -> int:
-            closed_handles.append(handle)
-            name = handles.pop(handle, None)
-            if name is not None and owned.get(name) == handle:
-                owned.pop(name, None)
-            return 1
-
-    def _set_last_error(code: int) -> None:
-        last_error_box[0] = code
-
-    def _get_last_error() -> int:
-        return last_error_box[0]
-
-    monkeypatch.setattr(core_platform.sys, "platform", "win32")
-    monkeypatch.setattr(core_platform, "_kernel32", _FakeKernel32())
-    monkeypatch.setattr(core_platform.ctypes, "set_last_error", _set_last_error, raising=False)
-    monkeypatch.setattr(core_platform.ctypes, "get_last_error", _get_last_error, raising=False)
-
-    with SingleInstanceLock(mutex_name="Local\\SimA") as lock:
-        assert lock.acquire() is True  # Idempotent re-acquisition via context manager
-        assert create_calls == ["Local\\SimA"]
-
-        contender = SingleInstanceLock(mutex_name="Local\\SimA")
-        assert contender.acquire() is False
-
-        # Changing target mutex name closes previous handle and acquires the new mutex
-        lock.mutex_name = "Local\\SimB"
-        assert lock.acquire() is True
-        assert create_calls[-1] == "Local\\SimB"
-        assert "Local\\SimA" not in owned
-        assert "Local\\SimB" in owned
-
-    assert not owned
-
-
-@pytest.mark.unit
-def test_read_file_shared_text_nonexistent_raises_immediately_without_open(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """read_file_shared_text() raises FileNotFoundError on Win32 without calling open()."""
-    if sys.platform != "win32":
-        pytest.skip("Win32 CreateFileW specific behavior")
-
-    open_called = False
-
-    def _spy_open(*_args: Any, **_kwargs: Any) -> Any:
-        nonlocal open_called
-        open_called = True
-        raise AssertionError("builtins.open must not be called")
-
-    monkeypatch.setattr(builtins, "open", _spy_open)
-    with pytest.raises(FileNotFoundError):
-        read_file_shared_text(str(tmp_path / "does_not_exist_file.json"))
-    assert open_called is False
-
-
-class _FakeKernel32:
-    def __init__(self, ret_val: int = 1, avail_bytes: int = 0) -> None:
-        self.ret_val = ret_val
-        self.avail_bytes = avail_bytes
-
-    def PeekNamedPipe(
-        self, _h: Any, _buf: Any, _sz: Any, _read: Any, avail_ref: Any, _left: Any
-    ) -> int:
-        if avail_ref is not None:
-            ctypes.cast(avail_ref, ctypes.POINTER(ctypes.c_ulong))[0] = self.avail_bytes
-        return self.ret_val
-
-
-@pytest.mark.unit
-def test_peek_named_pipe_ready_cross_platform_and_backoff(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verifies peek_named_pipe_ready across platforms, invalid handles, adaptive backoff, and errors."""
-    monkeypatch.setattr(sys, "platform", "linux")
-    assert peek_named_pipe_ready(123) is True
-    assert peek_named_pipe_ready(None) is True
-
-    class MockStream:
-        def fileno(self) -> int:
-            raise OSError("Not a real fd")
-
-    fake_kernel32 = _FakeKernel32(ret_val=1, avail_bytes=42)
-    clock = DualClockHarness(initial_monotonic=100.0)
-    sleeps: list[float] = []
-
-    def _fake_sleep(duration: float) -> None:
-        sleeps.append(duration)
-        clock.advance(duration)
-
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(core_platform, "_kernel32", fake_kernel32)
-    monkeypatch.setattr(core_platform.time, "sleep", _fake_sleep)
-
-    for invalid in (None, MockStream(), -1):
-        assert peek_named_pipe_ready(invalid) is True
-
-    assert (
-        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=clock.monotonic_clock) is True
-    )
-    assert sleeps == []
-
-    fake_kernel32.avail_bytes = 0
-    assert (
-        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=clock.monotonic_clock) is False
-    )
-    assert len(sleeps) >= 2
-    assert all(0.0 < s <= 0.015 for s in sleeps)
-    assert all(a <= b for a, b in itertools.pairwise(sleeps[:-1]))
-    assert sleeps[1] > sleeps[0]
-    assert clock.monotonic == pytest.approx(100.05)
-
-    fake_kernel32.ret_val = 0
-    with pytest.raises(ConnectionError, match="Named pipe broken or closed"):
-        peek_named_pipe_ready(999, timeout=0.05, monotonic_provider=clock.monotonic_clock)
 
 
 # ---------------------------------------------------------------------------

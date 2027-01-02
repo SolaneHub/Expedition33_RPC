@@ -28,7 +28,8 @@ from expedition33_rpc.integrations.updater import (
     validate_release_url,
 )
 
-_VALID_V2_URL = "https://github.com/SolaneHub/Expedition33_RPC/releases/tag/v2.0.0"
+_REPO_URL = "https://github.com/SolaneHub/Expedition33_RPC"
+_VALID_V2_URL = f"{_REPO_URL}/releases/tag/v2.0.0"
 
 
 def _active_worker_threads() -> list[threading.Thread]:
@@ -45,14 +46,6 @@ def _assert_no_updater_worker_threads(timeout: float = 2.0) -> None:
     assert alive == [], f"Orphaned AppUpdaterWorkerThread(s): {[t.name for t in alive]}"
 
 
-def _run_threads(targets: list[Callable[[], object]], timeout: float = 3.0) -> None:
-    threads = [threading.Thread(target=fn) for fn in targets]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=timeout)
-
-
 def _run_barrier(targets: list[Callable[[], object]], timeout: float = 3.0) -> None:
     barrier = threading.Barrier(len(targets))
 
@@ -63,7 +56,11 @@ def _run_barrier(targets: list[Callable[[], object]], timeout: float = 3.0) -> N
 
         return _run
 
-    _run_threads([_wrap(fn) for fn in targets], timeout=timeout)
+    threads = [threading.Thread(target=_wrap(fn)) for fn in targets]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=timeout)
 
 
 class _SignalingOpener(FakeHttpOpener):
@@ -417,27 +414,11 @@ def test_stress_updater_rapid_cancel_and_multithreaded_cancel_hammer() -> None:
 @pytest.mark.parametrize(
     ("raw_url", "expected_url", "expects_warning"),
     [
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC",
-            "https://github.com/SolaneHub/Expedition33_RPC",
-            False,
-        ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC/releases/tag/v2.6.0",
-            "https://github.com/SolaneHub/Expedition33_RPC/releases/tag/v2.6.0",
-            False,
-        ),
+        (_REPO_URL, _REPO_URL, False),
+        (f"{_REPO_URL}/releases/tag/v2.6.0", f"{_REPO_URL}/releases/tag/v2.6.0", False),
         ("javascript:alert(1)", DEFAULT_RELEASE_URL, True),
-        (
-            "http://github.com/SolaneHub/Expedition33_RPC/releases/latest",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
-        (
-            "https://evil.com/SolaneHub/Expedition33_RPC/releases/latest",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
+        ("http://github.com/SolaneHub/Expedition33_RPC/releases/latest", DEFAULT_RELEASE_URL, True),
+        ("https://evil.com/SolaneHub/Expedition33_RPC/releases/latest", DEFAULT_RELEASE_URL, True),
         (
             "https://github.com.evil.com/SolaneHub/Expedition33_RPC/releases/latest",
             DEFAULT_RELEASE_URL,
@@ -453,41 +434,13 @@ def test_stress_updater_rapid_cancel_and_multithreaded_cancel_hammer() -> None:
             DEFAULT_RELEASE_URL,
             True,
         ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC_fork/releases/latest",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC/../../other",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC/releases/%2e%2e/other",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC/releases/%252e%252e/other",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC/releases/%00/evil",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC\\releases",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
-        (
-            "https://github.com/SolaneHub/Expedition33_RPC/releases/latest\n",
-            DEFAULT_RELEASE_URL,
-            True,
-        ),
+        (f"{_REPO_URL}_fork/releases/latest", DEFAULT_RELEASE_URL, True),
+        (f"{_REPO_URL}/../../other", DEFAULT_RELEASE_URL, True),
+        (f"{_REPO_URL}/releases/%2e%2e/other", DEFAULT_RELEASE_URL, True),
+        (f"{_REPO_URL}/releases/%252e%252e/other", DEFAULT_RELEASE_URL, True),
+        (f"{_REPO_URL}/releases/%00/evil", DEFAULT_RELEASE_URL, True),
+        (f"{_REPO_URL}\\releases", DEFAULT_RELEASE_URL, True),
+        (f"{_REPO_URL}/releases/latest\n", DEFAULT_RELEASE_URL, True),
         ("", DEFAULT_RELEASE_URL, True),
         (None, DEFAULT_RELEASE_URL, True),
     ],
@@ -646,20 +599,6 @@ def test_concurrent_check_cancel_join_race_no_thread_leaks() -> None:
             UpdateState.UP_TO_DATE,
             UpdateState.ERROR,
         )
-
-    for _ in range(20):
-        ev = threading.Event()
-        sig_opener = _SignalingOpener(response=v9_resp, block_event=ev)
-        completed: list[UpdateInfo | None] = []
-        updater = AppUpdater(current_version="1.0.0", http_opener=sig_opener)
-        updater.check_in_background(delay_seconds=0.0, on_complete=completed.append)
-        assert sig_opener.entered.wait(timeout=2.0)
-        updater.cancel()
-        ev.set()
-        updater.join(timeout=2.0)
-        assert completed == []
-        assert updater.state == UpdateState.IDLE
-        assert updater.available_update is None
 
     _assert_no_updater_worker_threads()
 

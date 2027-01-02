@@ -88,7 +88,7 @@ def test_bridge_read_status_latency_soak_under_1ms(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.ci
+@pytest.mark.integration
 def test_detector_active_cached_pid_skips_process_iter(tmp_path: Path) -> None:
     """In active state, GameDetector.find_game_process()/get_game_state() uses O(1) cached_pid path.
 
@@ -163,7 +163,7 @@ def test_detector_active_cached_pid_skips_process_iter(tmp_path: Path) -> None:
         assert all(pid == 4333 for pid in pid_lookup_calls)
 
 
-@pytest.mark.ci
+@pytest.mark.integration
 def test_detector_idle_respects_backoff_without_busy_spin() -> None:
     """In idle state, GameDetector.find_game_process()/get_game_state() respects idle_poll_interval."""
     clock = DualClockHarness(initial_monotonic=100.0, initial_epoch=1_700_000_000.0)

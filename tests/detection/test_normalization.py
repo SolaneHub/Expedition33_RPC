@@ -97,34 +97,3 @@ def test_menu_zone_and_substate_string_signatures() -> None:
     assert resolve_menu_substate("WBP_MM_SaveScreen") == "loading_save"
     assert resolve_menu_substate("WBP_MM_MainMenu") == "main_menu"
     assert resolve_menu_substate("", "") == "starting"
-
-
-@pytest.mark.unit
-def test_lazy_loading_game_data_zero_io_on_import(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verifies that importing and accessing normalization does not eagerly load game_data.json until needed."""
-    from expedition33_rpc.detection import game_data, normalization
-
-    # Clear cached game_data snapshot if any
-    game_data.clear_game_data_cache()
-    normalization.get_main_menu_displays.cache_clear()
-
-    load_called = False
-    original_load = vars(game_data)["_load_game_data"]
-
-    def tracking_load() -> object:
-        nonlocal load_called
-        load_called = True
-        return original_load()
-
-    monkeypatch.setattr(game_data, "_load_game_data", tracking_load)
-
-    # Calling pure helpers that don't need game_data.json
-    assert normalization.normalize_language_code("it") == "it"
-    assert normalization.strip_accents("Lumière") == "Lumiere"
-    assert load_called is False
-
-    # Calling is_main_menu with a translated display name triggers lazy loading
-    # e.g. "Hauptmenü" which is not a token and doesn't contain "menu" after strip_accents ("Hauptmenu" has "menu", but let's test a non-"menu" or check get_main_menu_displays directly)
-    displays = normalization.get_main_menu_displays()
-    assert load_called is True
-    assert len(displays) > 0
