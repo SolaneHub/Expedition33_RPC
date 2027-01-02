@@ -24,3 +24,4 @@ Desktop.ini
 # AI audit and development artifacts
 .ai/
 .agents/
+.codegraph/
