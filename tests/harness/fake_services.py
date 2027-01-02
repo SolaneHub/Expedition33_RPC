@@ -16,7 +16,67 @@ from expedition33_rpc.core.orchestrator import (
     StartupProtocol,
     UpdaterProtocol,
 )
+from expedition33_rpc.detection.bridge_provider import BridgeProviderProtocol, RawGameData
+from expedition33_rpc.detection.detector import SaveReaderProtocol
 from expedition33_rpc.integrations.updater import UpdateInfo, UpdateState
+
+
+class FakeSaveReader(SaveReaderProtocol):
+    """Protocol-compliant fake save reader returning mutable per-zone checkpoint tags."""
+
+    def __init__(self, checkpoints: dict[str, str] | None = None) -> None:
+        self.checkpoints: dict[str, str] = dict(checkpoints) if checkpoints is not None else {}
+
+    @override
+    def resolve_checkpoint_for_zone(self, raw_zone: str, zone_display: str = "") -> str:
+        _ = zone_display
+        return self.checkpoints.get(raw_zone, "")
+
+    @override
+    def reset(self) -> None:
+        self.checkpoints.clear()
+
+
+class FakeBridgeProvider(BridgeProviderProtocol):
+    """Protocol-compliant fake bridge telemetry provider for deterministic tests."""
+
+    def __init__(
+        self,
+        payload: RawGameData | None = None,
+        status: RawGameData | None = None,
+    ) -> None:
+        self.payload: RawGameData | None = payload
+        self.status: RawGameData | None = status
+        self.read_bridge_status_calls: int = 0
+        self.read_game_data_calls: int = 0
+        self.reset_calls: int = 0
+
+    def set_payload(self, payload: RawGameData | None) -> None:
+        self.payload = payload
+
+    def set_status(self, status: RawGameData | None) -> None:
+        self.status = status
+
+    def clear(self) -> None:
+        self.payload = None
+        self.status = None
+
+    @override
+    def read_bridge_status(self) -> RawGameData | None:
+        self.read_bridge_status_calls += 1
+        return self.status
+
+    @override
+    def read_game_data(self, min_valid_timestamp: float | None = None) -> RawGameData | None:
+        del min_valid_timestamp
+        self.read_game_data_calls += 1
+        return self.payload
+
+    @override
+    def reset(self) -> None:
+        self.reset_calls += 1
+        self.payload = None
+        self.status = None
 
 
 class FakeBridgeInstaller(BridgeInstallerProtocol):
@@ -368,9 +428,11 @@ class FakeBrowserLauncher:
 
 __all__ = [
     "FakeBridgeInstaller",
+    "FakeBridgeProvider",
     "FakeBrowserLauncher",
     "FakeHttpOpener",
     "FakeHttpResponse",
+    "FakeSaveReader",
     "FakeStartupService",
     "FakeUpdater",
     "FakeWinreg",

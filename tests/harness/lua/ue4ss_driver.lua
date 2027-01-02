@@ -195,8 +195,29 @@ for line in io.lines() do
         break
     elseif line == "explore_tick" then
         loop_callback()
+    elseif line == "checkpoint_update" then
+        sim.enemies = {}
+        loop_callback()
     elseif line == "combat_duollistes" then
         sim.enemies = { make_enemy("BP_Boss_Duollistes_C_2147482647", "Duollistes") }
+        loop_callback()
+    elseif line == "combat_multi_enemy" then
+        sim.enemies = {
+            make_enemy("BP_Enemy_Battle_Lancer_C_1001", "Lancer"),
+            make_enemy("BP_Enemy_Battle_Lancer_C_1002", "Lancer"),
+            make_enemy("BP_Enemy_Battle_ChromaticBoucheclier_C_1003", "Chromatic Boucheclier"),
+        }
+        loop_callback()
+    elseif line == "enter_endless_tower_trial" then
+        sim.enemies = {}
+        sim.level_name = "Level_EndlessTower"
+        load_map_hook(nil, world_obj)
+        loop_callback()
+        sim.enemies = {
+            make_enemy("BP_Boss_Lampmaster_C_2001", "Lampmaster"),
+            make_enemy("BP_Boss_Creation_C_2002", "Creation"),
+            make_enemy("BP_Boss_ChromaticClairObscur_C_2003", "Chromatic Clair Obscur"),
+        }
         loop_callback()
     elseif line == "leave_combat" then
         sim.enemies = {}
