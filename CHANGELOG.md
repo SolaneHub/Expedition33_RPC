@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.9.7] - 2027-01-02
+
+### Changed
+- Added AST architectural invariant `test_no_private_symbol_patching_in_tests` forbidding private symbol patching in `tests/`.
+- Added `FakeSaveReader` and `FakeBridgeProvider` harness fakes and refactored core, detection, concurrency, and updater tests to avoid private patching and `MagicMock` scaffolding.
+- Extracted `_LuaBridgeSession` in Lua bridge E2E tests and extended `ue4ss_driver.lua` to cover checkpoint updates, multi-enemy encounters, Endless Tower trials, and recovery.
+- Ignored local `.codegraph/` artifacts in `.gitignore`.
+
 ## [v2.9.6] - 2026-12-31
 
 ### Changed
